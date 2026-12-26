@@ -4,7 +4,7 @@
 
 You found a rifle in better condition. Is its barrel any good? Where did you leave the other one? And when did you last take either of them out of the stash?
 
-Arsenal Roulette keeps track of the equipment you own in GAMMA. Compare the find against your collection, mark the stash where you leave it and spin for the kit you'll take on your next trip. Every field draw comes from gear you already have.
+Arsenal Roulette keeps track of the equipment you own in GAMMA. Compare the find against your collection, mark the stash where you leave it and spin for the kit you'll take on your next trip. The wheel recommends a loadout from your collection. You decide what to carry.
 
 ## Know what to keep
 
@@ -16,7 +16,9 @@ Two identical rifles can tell very different stories. Cycle between copies to ch
 
 Open a container and click **Register with Arsenal**. Give it a name and decide whether its contents belong in the draw. Keep your display collection out of the running while leaving your field supplies in.
 
-Backpack pins on the PDA mark included, excluded and empty stashes. Select **Show on PDA Map** to find one with a charged PDA. You can still see the last recorded contents of a distant stash. Its gear needs to be verified on your current level before it can win.
+Backpack pins on the PDA mark included, excluded and empty stashes. Select **Show on PDA Map** to find one with a charged PDA.
+
+Left a rifle in Jupiter? It can still come up in Pripyat after you reload. **Cached gear** includes eligible equipment from participating stashes on other maps. **[Cached]** shows the last recorded location and condition. Visit the stash and use **Overview / Reconcile** to refresh the record. Uncheck **Cached gear** to roll verified copies only. **Daily** and **Ironman** always require verification.
 
 ## Let the wheel choose
 

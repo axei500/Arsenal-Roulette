@@ -18,7 +18,7 @@ local function tr(s) return game.translate_string("gar_"..s) end
 local function append(t,a) for _,v in ipairs(a) do t[#t+1]=v end end
 local function setquery(s,text)
     s.filter=F.parse(text)
-    if s.tab=="Randomizer" then s.filter.classes=s.classes end
+    if s.tab=="Randomizer" then s.filter.classes,s.filter.verifiedOnly=s.classes,s.verifiedOnly end
     s.query=text s.index=1 s.copy=1
 end
 local function day() return gar_tracker.now():sub(1,10) end
@@ -53,7 +53,7 @@ local function preview(s)
     local slot=s.slot
     local f=s.filter
     if slot~="Full" then return R.pool(slot,f,s.mode,s.excluded) end
-    local p={rows={},groups={},copies=0,variants=0,excluded=0,reasons={}}
+    local p={rows={},groups={},copies=0,cached=0,variants=0,excluded=0,reasons={}}
     local visited={}
     for _,k in ipairs(slots) do
         if s.selected[k] then
@@ -63,6 +63,7 @@ local function preview(s)
             for _,e in ipairs(one.rows) do
                 if not visited[e.key] then
                     visited[e.key]=true
+                    if e.cached then p.cached=p.cached+1 end
                     p.rows[#p.rows+1]=e p.copies=p.copies+1
                     if not p.groups[e.c.v] then p.groups[e.c.v]={} p.variants=p.variants+1 end
                     local copies=p.groups[e.c.v]
@@ -72,9 +73,11 @@ local function preview(s)
         end
     end
     for _,r in pairs(D.data().items) do
-        if not visited[r.uid] then p.excluded=p.excluded+1 end
+        if not visited[r.uid] then
+            local why=R.storage_reason(r,s.mode,f.verifiedOnly)
+            R.reject(p,r,why or "Slot, filter or excluded")
+        end
     end
-    p.reasons["Slot, filter or excluded"]=p.excluded
     return p
 end
 -- Keep the class list independent of the current slot, search and exclusions.
@@ -195,7 +198,7 @@ function refresh(s)
     elseif t=="Statistics" then s.rows=B.stats()
     elseif t=="Stashes" then
         local chosen=s.rows and s.rows[s.index] and s.rows[s.index].key
-        s.stored=B.stashes(s.stashSort or "Name",s.mode)
+        s.stored=B.stashes(s.stashSort or "Name",s.mode,s.verifiedOnly)
         s.rows=s.stored.rows
         for i,row in ipairs(s.rows) do if row.key==chosen then s.index=i break end end
         local a=s.stored
@@ -228,19 +231,19 @@ function refresh(s)
         s.head=t.."   /   "..#s.rows.." variants   /   "..s.sort
     end
     s.index=math.min(s.index,nrows(s))
-    if t=="Stashes" then s.sub="Stash Manager   /   "..s.mode
+    if t=="Stashes" then s.sub=s.mode.."  /  "..(s.stored.eligible-s.stored.cached).." verified  /  "..s.stored.cached.." cached"
     elseif not s.u then s.sub=t=="Randomizer" and (s.mode.."   /   "..s.copyMode) or (D.ready() and "Save-linked equipment log" or "Tracking unavailable") end
 end
 function details(s)
     local e=s.rows[s.index]
     local t=s.tab
     if s.help and t=="Stashes" then
-        return {"STASH MANAGER","Register from an open stash inventory.","Type a new name above and press Rename.","Exclude keeps the stash in the index.","Show on PDA requires a charged PDA.","","Counts include individual objects.","One ammo box counts as one item.","Weapons include melee. Armor includes","helmets. A + means partial history.","","Eligible counts use current mode, gear","and MCM limits before slot selection","or search filters. Cached items never","enter draws. Retrieve items in person."}
+        return {"STASH MANAGER","Register from an open stash inventory.","Type a new name above and press Rename.","Exclude keeps the stash in the index.","Show on PDA requires a charged PDA.","","Counts include individual objects.","One ammo box counts as one item.","Weapons include melee. Armor includes","helmets. A + means partial history.","","Eligible counts use current mode, gear","and MCM limits before slot selection","or search filters. Cached gear is on","another map. Daily and Ironman require","verified gear. Collect picks in person."}
     end
     if s.help then return help(s) end
     if s.confirm then return {"CONFIRM ACTION",s.confirm,"Click Confirm to continue.","Select another line or tab to cancel."} end
     if s.picker=="classes" then
-        return {"GUN CLASSES","Match the letter on each inventory icon.","A, B, C and D are repair classes.","No badge covers other repair types.","","Click a row to toggle a class.","For B and C only, click Deselect all,","then B, C and Show matches.","","Class choices affect firearms only.","Counts include cached guns. Draws still","require verified gear and valid slots.","","To filter by weapon type instead,","use Pick filters and choose Category."}
+        return {"GUN CLASSES","Match the letter on each inventory icon.","A, B, C and D are repair classes.","No badge covers other repair types.","","Click a row to toggle a class.","For B and C only, click Deselect all,","then B, C and Show matches.","","Class choices affect firearms only.","Counts include all tracked guns, even","when a draw requires verified gear.","","To filter by weapon type instead,","use Pick filters and choose Category."}
     end
     if s.picker then
         return {"FILTER   /   "..L.field(s.picker),"Click values to include or remove them.","Multiple values in one group mean OR.","Other groups further narrow the list.","Thresholds use a single value.","CURRENT FILTERS",L.query(s.query)}
@@ -283,6 +286,13 @@ function details(s)
         end
         table.sort(reasons)
         append(a,reasons)
+        if s.pool.refresh then
+            local locations={}
+            for _,b in pairs(s.pool.refresh) do locations[#locations+1]=b.name.." / "..D.region(b) end
+            table.sort(locations)
+            append(a,{"Visit the stash and use Reconcile."})
+            append(a,locations)
+        end
         if s.slot=="Full" then append(a,{"Full draw uses selected slots only.","Blocked slots are skipped."}) end
         if #a>0 then table.insert(a,1,"DRAW   /   "..s.slot) end
     end
@@ -346,8 +356,19 @@ local function canroll(s)
 end
 local function logresult(s)
     local text={gar_tracker.now(),s.mode,s.slot,s.query}
-    for _,p in ipairs(s.result) do text[#text+1]=(p.slot or s.slot).." "..p.c.v.." #"..p.key end
+    for _,p in ipairs(s.result) do
+        text[#text+1]=(p.slot or s.slot).." "..p.c.v.." #"..p.key..(p.cached and " [Cached]" or "")
+    end
     return table.concat(text," / ")
+end
+function result_note(s)
+    for _,p in ipairs(s.result) do
+        if p.cached then
+            return (s.accepted and "Accepted. " or "").."Cached gear may have changed. Check Details and verify at the stash."
+        end
+    end
+    if s.accepted then return "Accepted. Retrieve the selected equipment yourself." end
+    return "Selected   /   "..s.result[1].name.."     Choose Details for the full result."
 end
 local function spin(s)
     if not canroll(s) or s.editSlots then s.info="Challenge limit reached" return end
@@ -358,7 +379,8 @@ local function spin(s)
     gar_debug.spin_phase("refresh")
     refresh(s)
     if gar_debug.spin_failed() then return end
-    gar_debug.milestone("selection",(s.u and "creator" or "scan=ok").." candidates="..#s.potential)
+    local counts=s.u and "" or (" verified="..(s.pool.copies-s.pool.cached).." cached="..s.pool.cached)
+    gar_debug.milestone("selection",(s.u and "creator" or "scan=ok").." candidates="..#s.potential..counts)
     if #s.potential==0 then s.info=tr("empty") return end
     local picks,missed
     if s.u then picks={s.potential[math.random(#s.potential)]}
@@ -378,7 +400,7 @@ local function spin(s)
     if opt("style")=="Direct" then
         -- Reuse the normal record/loadout panel without constructing either animation.
         s.reveal=true
-        s.info="Selected   /   "..picks[1].name
+        s.info=result_note(s)
         gar_debug.milestone("direct","picks="..#picks)
         return
     end
@@ -416,7 +438,7 @@ local function accept(s)
         end
         if s.log then s.log.status="accepted" s.log.text=logresult(s) end
         if opt("trace") then printf("[GAR] %s",logresult(s)) end
-        s.info="Accepted. Retrieve the selected equipment yourself."
+        s.info=result_note(s)
         return
     end
     clear(s) refresh(s) s.info="Selection changed or blocked. Check the current list."
@@ -449,6 +471,7 @@ function perform(s,id,text)
         if s.result and not s.accepted and s.slot~="Full" and s.mode~="Equal item" then
             local group=s.pool.groups[s.result[1].c.v]
             for i,v in ipairs(group) do if s.result[1].key==v.key then s.result[1]=group[i%#group+1] break end end
+            s.info=result_note(s)
             s.resultInfo=true
         elseif e and e.c then s.copy=s.copy%math.max(1,#D.copies(e.c.v))+1 end
         s.detailPage=1 return
@@ -500,6 +523,10 @@ function perform(s,id,text)
         if id~="CopyMode" then s.rolls=0 end
         s.index=1
     elseif id=="Slots" and s.slot=="Full" then s.editSlots=not s.editSlots s.index=1
+    elseif id=="Remote" and t=="Randomizer" and not R.verified_only(s.mode) then
+        s.verifiedOnly=not s.verifiedOnly
+        s.filter.verifiedOnly=s.verifiedOnly
+        s.index=1
     elseif id=="Exclude" and e then s.excluded[e.key]=true
     elseif id=="Restore" then s.excluded={}
     elseif id=="StashSort" then s.stashSort=nextof({"Name","Region","Items"},s.stashSort or "Name")
@@ -558,6 +585,10 @@ function actions(s)
             add("Exclude","Exclude copy",#s.rows>0) add("Restore","Clear exclusions")
         end
         if s.slot=="Full" then add("Slots",s.editSlots and "Done" or "Choose slots") end
+        if not s.editSlots then
+            local locked=R.verified_only(s.mode) or not opt("stashes") or not opt("include_boxes")
+            add("Remote",(locked or s.verifiedOnly) and "[ ] Cached gear" or "[x] Cached gear",not locked)
+        end
     elseif t=="Overview" then add("Group","Group by >") add("Scan","Reconcile")
     elseif t=="Stashes" then
         local e=s.rows[s.index]

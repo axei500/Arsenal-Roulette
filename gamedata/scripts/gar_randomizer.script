@@ -1,4 +1,5 @@
 local opt=gar_mcm.get
+local D=gar_database
 local function current_armor()
     for _,r in pairs(gar_database.data().items) do
         if r.verified and r.loc=="pack" and r.eq==7 then return r end
@@ -7,36 +8,59 @@ end
 local function blocks(armor,slot)
     return armor and ((slot=="Helmet" and not armor.allow_h) or (slot=="Backpack" and not armor.allow_b))
 end
+-- A cached recommendation must never spend a daily draw or lock a slot.
+function verified_only(mode)
+    return mode=="Daily" or mode=="Ironman"
+end
+function storage_reason(r,mode,verifiedOnly)
+    if r.loc=="pack" then
+        if not r.verified then return "Last known" end
+        return
+    end
+    local b=D.data().boxes[r.loc]
+    if not b or b.missing then return "Stash missing" end
+    if not b.included then return "Stash excluded" end
+    if not opt("stashes") or not opt("include_boxes") or not opt("enabled") or not opt("tracking") then return "Storage disabled" end
+    if r.verified and b.online and b.map==level.name() then return end
+    if not D.cached(r) then return "Needs a scan" end
+    if verifiedOnly or verified_only(mode) then return "Verified only" end
+end
+function reject(p,r,reason)
+    p.excluded=p.excluded+1
+    p.reasons[reason]=(p.reasons[reason] or 0)+1
+    if reason=="Needs a scan" or reason=="Verified only" then
+        p.refresh=p.refresh or {}
+        p.refresh[r.loc]=D.data().boxes[r.loc]
+    end
+end
 local function excluded(r,c,slot,f,mode,banned,used,armor)
     if not c or not gar_catalogue.fits(c,slot) then return "Wrong slot" end
-    if not r.verified then return "Last known" end
+    local reason=storage_reason(r,mode,f.verifiedOnly)
+    if reason then return reason end
     if blocks(armor,slot) then return "Blocked by armor" end
     if banned[r.uid] or used[r.uid] then return "Excluded / in use" end
-    if r.loc~="pack" then
-        local b=gar_database.data().boxes[r.loc]
-        if not opt("include_boxes") or not opt("stashes") then return "Stored" end
-        if not b or not b.included then return "Stash excluded" end
-        if b.missing or not b.online or b.map~=level.name() then return "Unavailable" end
-    end
     if opt("exclude_eq") and r.eq then return "Equipped" end
     if r.cond<opt("minimum") then return "Minimum" end
     if mode=="Combat Ready" and not gar_filters.ready(r,c) then return "Not ready" end
     local why=gar_filters.metadata(f,c) or gar_filters.copy(f,r,c)
     if why then return why end
-    if not gar_filters.status(f,c,gar_database.copies(c.v)) then return "Status" end
+    if not gar_filters.status(f,c,D.copies(c.v),r) then return "Status" end
 end
 function pool(slot,f,mode,banned,used,plannedArmor)
     local armor=plannedArmor
     if plannedArmor==nil and (slot=="Helmet" or slot=="Backpack") then armor=current_armor() end
-    local p={rows={},groups={},copies=0,variants=0,excluded=0,reasons={}}
+    local p={rows={},groups={},copies=0,cached=0,variants=0,excluded=0,reasons={}}
     for _,r in pairs(gar_database.data().items) do
         local c=gar_catalogue.get(r.sec)
         local reason=excluded(r,c,slot,f,mode,banned or {},used or {},armor)
         if reason then
-            p.reasons[reason]=(p.reasons[reason] or 0)+1
-            p.excluded=p.excluded+1
+            reject(p,r,reason)
         else
-            local one={r=r,c=c,sec=r.sec,name=c.name,key=r.uid}
+            local one={r=r,c=c,sec=r.sec,name=c.name,key=r.uid,cached=not r.verified}
+            if one.cached then
+                one.box=D.data().boxes[r.loc]
+                p.cached=p.cached+1
+            end
             p.rows[#p.rows+1]=one
             p.copies=p.copies+1
             if not p.groups[c.v] then p.groups[c.v]={} p.variants=p.variants+1 end
@@ -49,20 +73,22 @@ function pool(slot,f,mode,banned,used,plannedArmor)
 end
 -- Count each physical copy once, independently of slot overlap and ticket weighting.
 local group_slot={Weapons="Primary",Melee="Melee",Armor="Armor",Helmets="Helmet",Backpacks="Backpack"}
-function eligible_stored(mode)
-    local total,byBox=0,{}
+function eligible_stored(mode,verifiedOnly)
+    local total,byBox,cached=0,{},0
     local armor=current_armor()
     local f,empty=gar_filters.parse(""),{}
+    f.verifiedOnly=verifiedOnly
     for _,r in pairs(gar_database.data().items) do
         if r.loc~="pack" then
             local c=gar_catalogue.get(r.sec)
             if c and not excluded(r,c,group_slot[c.group],f,mode,empty,empty,armor) then
                 total=total+1
+                if not r.verified then cached=cached+1 end
                 byBox[r.loc]=(byBox[r.loc] or 0)+1
             end
         end
     end
-    return total,byBox
+    return total,byBox,cached
 end
 function rank(a,b)
     if a.r.cond~=b.r.cond then return a.r.cond>b.r.cond end
@@ -137,7 +163,9 @@ function accept(results,mode,slot,day,reserved,filter,banned)
     local occupied,used={},{}
     for _,pick in ipairs(results) do
         local r=d.items[tostring(pick.r.id)]
-        if not r or not r.verified or r.uid~=pick.key or r.v~=pick.c.v or r.loc~=pick.r.loc then return false end
+        if not r or r.uid~=pick.key or r.v~=pick.c.v or r.loc~=pick.r.loc or r.token~=pick.r.token
+            or r.sec~=pick.sec or (not r.verified)~=pick.cached then return false end
+        if pick.cached and (r~=pick.r or d.boxes[r.loc]~=pick.box) then return false end
         local dest=pick.slot or slot
         local cell=gar_catalogue.cell(dest)
         if not cell or occupied[cell] or used[r.uid] or blocks(armor,dest) then return false end

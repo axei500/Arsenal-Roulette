@@ -67,13 +67,15 @@ function copy(f,r,c)
     if not matches(f.att,yn(r.att~="").." "..r.att) then return "Attachments" end
     if not matches(f.up,yn(r.up~="").." "..r.up) then return "Upgrades" end
 end
-function status(f,c,rows)
+function status(f,c,rows,copy)
     if not f.state then return true end
     local n=#rows
     local known=gar_database.data().seen[c.v]
     if n==0 and (matches(f.state,"missing",true) or (known and matches(f.state,"previous",true))) then return true end
     if n>1 and matches(f.state,"duplicates",true) then return true end
-    for _,r in ipairs(rows) do
+    -- In a draw, one verified twin must not qualify a cached copy as owned.
+    -- Collection searches still describe the variant as a whole.
+    for _,r in ipairs(copy and {copy} or rows) do
         if matches(f.state,r.verified and "owned" or "old",true) then return true end
         if r.verified and matches(f.state,ready(r,c) and "ready" or "repair",true) then return true end
     end

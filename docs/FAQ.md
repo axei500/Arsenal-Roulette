@@ -22,7 +22,9 @@ Close other menus and try **Arsenal Manager** at the bottom of personal inventor
 
 ## Why is my stash missing from the wheel?
 
-Open a supported container and click **Register with Arsenal**. Keep it included and check both **Ownership tracking / Include registered storage** and **Randomizer / Include verified stash contents**. Visit it and use **Overview / Reconcile**. Only verified copies from an available stash on your current level qualify. A cached count or PDA pin alone is insufficient. A missing or replaced box needs manual review.
+Open a supported container and click **Register with Arsenal**. Keep it included and check both **Ownership tracking / Include registered storage** and **Randomizer / Include eligible stash contents**. A deliberate exclusion stays in effect across travel and reloads.
+
+On another map, keep **Cached gear** checked. A complete saved equipment record can enter ordinary draws after a restart. A count or PDA pin alone is insufficient. **Daily** and **Ironman** require live verification. If you see **Needs a scan**, approach the stash and run **Overview / Reconcile**. Check any missing or replaced box in person.
 
 ## Why can't I see a marker?
 
@@ -38,7 +40,7 @@ Choose **Primary**, type `where=stash` and click **Apply**. For repair classes B
 
 ## I accepted a draw. Where is the weapon?
 
-Use **Details** to see its location. Accepting records a recommendation. Retrieve the selected copy and equip it normally. A full kit shows the first successful slot on the wheel. Review the list for skipped slots. Melee and Sidearm share a cell, and some suits block a helmet or backpack.
+Use **Details** to see its location. Accepting records a recommendation. Retrieve the selected copy and equip it normally. **[Cached]** means the location and condition are from the last successful scan. A full kit shows the first successful slot on the wheel. Review the list for skipped slots. Melee and Sidearm share a cell, and some suits block a helmet or backpack.
 
 ## Why can't I reroll?
 
@@ -51,6 +53,10 @@ Yes. Set your name, difficulty and economy first. A faction change rebuilds the 
 ## How do I skip the animation?
 
 In **Randomizer / Draw style**, choose **Result only (no animation or sound)** for a silent selection. **Reduced motion** settles the visual immediately. The same eligibility checks and challenge rules apply.
+
+## Where do I report a bug or suggest a feature?
+
+Search [GitHub Issues](https://github.com/axei500/Arsenal-Roulette/issues) first. Add details to a matching issue or choose **New issue**. For a bug, include your addon and GAMMA versions and the steps that triggered it. For a feature request, describe the problem and the outcome you want. Keep personal information and save files out of public reports.
 
 ## What should I do about Busy Hands or a crash?
 

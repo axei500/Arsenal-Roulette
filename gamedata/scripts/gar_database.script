@@ -1,5 +1,7 @@
 -- Only plain tables in save data. No metadata or live objects are serialized.
 local dbv, exact, families, active, unknown
+-- Evidence about the current map belongs to this scan, never the sidecar.
+local remote={}
 local function number(n) return type(n)=="number" and n>=0 and n or 0 end
 local function map(t) return type(t)=="table" and t or {} end
 local function valid_string(s,default) return type(s)=="string" and s or default end
@@ -34,6 +36,7 @@ end
 function copies(v) return exact[v] or {} end
 function related(f) return families[f] or {} end
 function mark_old()
+    remote={}
     for _,r in pairs(dbv.items) do r.verified=false end
     for _,b in pairs(dbv.boxes) do b.online=false end
 end
@@ -55,6 +58,7 @@ function total(b)
     return s and (s.weapons+s.armor+s.other) or 0
 end
 function restore(src)
+    remote={}
     dbv,active,unknown=empty(),false,nil
     src=map(src)
     if src.schema~=nil and src.schema~=1 and src.schema~=2 and src.schema~=3 then unknown=src end
@@ -70,6 +74,10 @@ function restore(src)
                 if type(b.x)=="number" and type(b.z)=="number" and type(b.y)=="number" then
                     t.x,t.y,t.z=b.x,b.y,b.z
                 end
+                -- Older or incomplete identities need one successful local scan.
+                -- Persist failures separately from ordinary level unloads.
+                if src.schema~=3 or b.scan_failed or not t.x or not t.token or not t.map
+                    or type(b.included)~="boolean" then t.scan_failed=true end
                 if type(b.summary)=="table" and type(b.summary.weapons)=="number" and type(b.summary.armor)=="number" and type(b.summary.other)=="number" then
                     local s=b.summary
                     t.summary={weapons=number(s.weapons),armor=number(s.armor),other=number(s.other),partial=s.partial==true}
@@ -97,6 +105,11 @@ function restore(src)
                     r[name]=raw[name]
                 end
                 r.allow_h,r.allow_b=r.allow_h==true,r.allow_b==true
+                -- In earlier schema 3 saves an online box with one unverified
+                -- copy indicates that inspection failed for that item.
+                if r.loc~="pack" and (raw.unread or r.token=="" or number(r.uid)==0 or ids[r.uid]
+                    or (src.boxes[r.loc].online and not raw.verified)
+                    or type(r.cond)~="number" or r.cond<0 or r.cond>100) then r.unread=true end
                 dbv.serial=math.max(dbv.serial,number(r.uid))
                 if number(r.uid)==0 or ids[r.uid] then dbv.serial=dbv.serial+1 r.uid=dbv.serial end
                 ids[r.uid]=true
@@ -115,16 +128,24 @@ function restore(src)
                 dbv.items[tostring(r.id)]=r
             end
         end
-        -- Legacy copies only described catalogue gear. Never infer an empty box from them.
-        local partial={}
+        -- Tracked copies can account for fewer objects than the box summary
+        -- (supplies, removed definitions), but never more.
+        local counts={}
         for _,r in pairs(dbv.items) do
             local b=dbv.boxes[r.loc]
-            if b and not b.summary then
-                partial[r.loc]=partial[r.loc] or {weapons=0,armor=0,other=0,partial=true}
-                add_count(partial[r.loc],gar_catalogue.get(r.sec))
+            if b then
+                counts[r.loc]=counts[r.loc] or {weapons=0,armor=0,other=0,partial=true}
+                add_count(counts[r.loc],gar_catalogue.get(r.sec))
             end
         end
-        for key,s in pairs(partial) do dbv.boxes[key].summary=s end
+        for key,n in pairs(counts) do
+            local b=dbv.boxes[key]
+            local s=b.summary
+            if not s then b.summary=n
+            elseif n.weapons>s.weapons or n.armor>s.armor or n.other>s.other then
+                b.scan_failed=true
+            end
+        end
         if type(src.expedition)=="string" then dbv.expedition=src.expedition end
         if type(src.journey)=="string" then dbv.journey=src.journey end
     end
@@ -133,18 +154,29 @@ function restore(src)
 end
 -- Keep the source intact if a known version cannot be decoded by a modded catalogue.
 function protect(src)
+    remote={}
     dbv,active,unknown,exact,families=empty(),false,src,{},{}
 end
 function save() return unknown or dbv end
+function invalidate_remote(key) remote[key]=nil end
+function cached(r)
+    local b=remote[r.loc]
+    if not b or b~=dbv.boxes[r.loc] or b.missing or b.online or b.scan_failed or not ready()
+        or r.verified or r.unread or r.eq or not b.summary or b.summary.partial then return false end
+    return dbv.items[tostring(r.id)]==r and b.map~=level.name() and total(b)>0
+end
 function where(r)
-    if r.loc=="pack" then return r.eq and gar_labels.equipped(r.eq) or "Inventory" end
+    if r.loc=="pack" then
+        local text=r.eq and gar_labels.equipped(r.eq) or "Inventory"
+        return (r.verified and "" or "[Last known] ")..text
+    end
     local b=dbv.boxes[r.loc]
     local text=b and b.name or "Storage"
     if b and b.map and b.map~="" then
         local area=region(b)
         if not text:lower():find(area:lower(),1,true) then text=text.." / "..area end
     end
-    return (r.verified and "" or "[Last known] ")..text
+    return (r.verified and "" or cached(r) and "[Cached] " or "[Last known] ")..text
 end
 -- Keep the previous machine-readable location terms valid in manual searches.
 function location_terms(r)
@@ -153,19 +185,23 @@ function location_terms(r)
     return "stash "..where(r).." "..(b and b.map or "")
 end
 function forget(loc)
+    invalidate_remote(loc)
     dbv.ammo[loc]=nil
     for k,r in pairs(dbv.items) do if r.loc==loc then dbv.items[k]=nil end end
     reindex()
 end
 -- Replace only completely observed containers. Transfers are resolved before removals.
-function merge(snapshots,stamp)
+function merge(snapshots,stamp,remoteBoxes)
     if unknown then return end
-    local incoming={}
+    local incoming,unread,observed={},{},{}
     for loc,s in pairs(snapshots) do
+        remote[loc]=remoteBoxes and remoteBoxes[loc] or nil
         if s then
             dbv.ammo[loc]=s.ammo or {}
             local b=dbv.boxes[loc]
-            if b and s.summary then b.summary=s.summary end
+            if b and s.summary then b.summary,b.scan_failed=s.summary,nil end
+            for id in pairs(s.seen or {}) do observed[id]=true end
+            for k,sec in pairs(s.unread or {}) do unread[k]=sec end
             for _,r in ipairs(s.items) do
                 local k=tostring(r.id)
                 if loc=="pack" or not incoming[k] then
@@ -177,8 +213,11 @@ function merge(snapshots,stamp)
     end
     for k,r in pairs(dbv.items) do
         local shot=snapshots[r.loc]
-        if shot==false or (shot and shot.unread and shot.unread[k]==r.sec) then r.verified=false
-        elseif shot and not incoming[k] then dbv.items[k]=nil end
+        -- A failed inspection elsewhere also contradicts a remote location.
+        if unread[k] and (not shot or unread[k]==r.sec) then r.verified,r.unread=false,true
+        elseif not incoming[k] and (shot or observed[r.id]) then dbv.items[k]=nil
+        elseif shot==false then r.verified=false
+        end
     end
     for k,r in pairs(incoming) do
         local old=dbv.items[k]

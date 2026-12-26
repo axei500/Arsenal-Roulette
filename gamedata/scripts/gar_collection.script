@@ -113,7 +113,8 @@ function details(r)
     if gun or c.group=="Armor" or c.group=="Helmets" then
         status=status.."    Weakest part   "..(r.pmin and r.pmin.."%" or "Unknown")
     end
-    local lines={"Location   "..D.where(r),status,"Copy #"..r.uid.."    Acquired   "..tostring(r.at)}
+    local lines={(r.verified and "Verified   " or "Location   ")..D.where(r),status,"Copy #"..r.uid.."    Acquired   "..tostring(r.at)}
+    if D.cached(r) then lines[#lines+1]="Visit the stash and Reconcile to verify." end
     if gun then
         lines[#lines+1]="Reserve ammo   "..D.ammo(c).." rounds"
         lines[#lines+1]="Firing events   "..r.hits..(r.used and ("    Last   "..r.used) or "")
@@ -131,22 +132,24 @@ function details(r)
     return lines,parts
 end
 
-function stashes(sort,mode)
-    local eligible,counts=gar_randomizer.eligible_stored(mode)
-    local summary={total=0,active=0,eligible=eligible,rows={}}
+function stashes(sort,mode,verifiedOnly)
+    local eligible,counts,cached=gar_randomizer.eligible_stored(mode,verifiedOnly)
+    local summary={total=0,active=0,eligible=eligible,cached=cached,rows={}}
     local contents={}
     for _,r in pairs(D.data().items) do
         if r.loc~="pack" then
             local list=contents[r.loc] or {}
             local c=C.get(r.sec)
-            list[#list+1]=(c and c.name or L.item(r.sec)).."   "..r.cond.."%"
+            local label=r.verified and "Verified" or D.cached(r) and "Cached" or "Last known"
+            list[#list+1]=label.."   "..(c and c.name or L.item(r.sec)).."   "..r.cond.."%"
             contents[r.loc]=list
         end
     end
     for key,b in pairs(D.data().boxes) do
         local s,total,region=b.summary,D.total(b),D.region(b)
-        local status=b.missing and "Missing" or (b.online and "Verified" or (s and "Cached" or "Unverified"))
         local partial=not s or s.partial
+        local status=b.missing and "Missing" or b.online and "Verified"
+            or (partial or b.scan_failed or b.map==level.name()) and "Needs a scan" or "Cached"
         local qty=s and (total..(partial and "+" or "")) or "?"
         local info=(b.included and "Included" or "Excluded").."  /  "..status.."  /  "..qty.." items  /  "..region
         local lines={b.name,region,status.."   /   "..(b.included and "Included" or "Excluded"),
@@ -156,7 +159,13 @@ function stashes(sort,mode)
         end
         if b.missing then lines[#lines+1]="Original container unavailable." end
         if partial then lines[#lines+1]="Visit to verify the complete contents." end
-        if not b.online and s then lines[#lines+1]="Last known only. Excluded from draws." end
+        if not b.missing and not b.online and s then
+            if (counts[key] or 0)>0 then lines[#lines+1]="Cached gear may have changed."
+            elseif b.included and (verifiedOnly or gar_randomizer.verified_only(mode)) then
+                lines[#lines+1]="This draw requires verified gear."
+            end
+            lines[#lines+1]="Visit this stash and Reconcile to verify."
+        end
         local list=contents[key] or {}
         if #list>0 then
             table.sort(list)

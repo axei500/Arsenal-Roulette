@@ -90,6 +90,9 @@ local function snapshot(owner,pack)
         end
         if not gar_debug.spin_failed() then owner:iterate_inventory(take,owner) end
     else owner:iterate_inventory_box(take,owner) end
+    -- Include non-catalogue objects in identity checks. An ID now used by a
+    -- supply item cannot also identify a cached firearm on another map.
+    s.seen=seen
     return s
 end
 -- Match the container types used by GAMMA stash_capacities. Keep the saved
@@ -122,13 +125,14 @@ local function server_map(se)
 end
 -- A server record permits a map pin, never a scan of unloaded contents.
 -- Removal requests can be vetoed by other addons. Resolve them after dispatch.
-local function observe(b,key,scan)
+local REMOTE={}
+local function observe(b,key,scan,current)
     if b.missing then return false end
     local se=alife_object(b.id)
     local region=server_map(se)
     local request=removing[key]
     if request and request.cancel then removing[key]=nil request=nil end
-    if not se and request and b.map==level.name() and not level.object_by_id(b.id) then
+    if not se and request and current and b.map==current and not level.object_by_id(b.id) then
         b.missing=true
         removing[key]=nil
         return false
@@ -146,7 +150,14 @@ local function observe(b,key,scan)
             gar_map.anchor(key,true)
         end
     end
-    if not scan or (b.map and b.map~=level.name()) then return false end
+    if not scan or not current or current=="" then return false end
+    if b.map and b.map~=current then
+        -- No client lookup on another level. Missing server data alone is
+        -- normal on an unloaded level. Any contrary evidence above wins.
+        if request then b.scan_failed=true return false end
+        if b.map~="" and b.token and b.token:match("^.+@.+$") and b.x then return REMOTE end
+        return false
+    end
     local o=level.object_by_id(b.id)
     if not (o and o.id and o:id()==b.id) then return false end
     -- Tokenless legacy auto entries must still be in the native personal table.
@@ -157,7 +168,7 @@ local function observe(b,key,scan)
         return false
     end
     if se and (se:section_name().."@"..se:name())~=identity(o) then return false end
-    b.token,b.map=identity(o),level.name()
+    b.token,b.map=identity(o),current
     if not b.x then remember_position(b,o:position()) end
     removing[key]=nil
     gar_map.anchor(key,true)
@@ -166,19 +177,26 @@ end
 local function scan_all(full)
     local shots={pack=snapshot(db.actor,true)}
     if gar_debug.spin_failed() then return false end
+    local remoteBoxes={}
     local boxesSeen=0
     local enabled=gar_mcm.get("stashes")
+    local current=level.name()
     for key,b in pairs(state().boxes) do
-        if full or b.online or pending[key] or b.map==level.name() or not b.map then
+        if full or b.online or pending[key] or b.map==current or not b.map then
             gar_map.anchor(key,false)
-            shots[key]=gar_debug.guard("observe "..key,observe,b,key,enabled) or false
+            local result=gar_debug.guard("observe "..key,observe,b,key,enabled,current)
             if gar_debug.spin_failed() then return false end
+            if result==REMOTE then remoteBoxes[key]=b result=false end
+            -- observe returns false for normal unavailability. Only the guard
+            -- returns nil when a scan throws. Never promote that data on travel.
+            if result==nil and b.map==current then b.scan_failed=true end
+            shots[key]=result or false
             b.online=shots[key]~=false
             if b.online then boxesSeen=boxesSeen+1 end
         end
     end
     local stamp=now()
-    D.merge(shots,stamp)
+    D.merge(shots,stamp,remoteBoxes)
     for k,reason in pairs(pending) do
         if reason~="box" and not state().items[k] then D.count(reason) end
     end
@@ -238,6 +256,7 @@ end
 function removal_requested(data)
     local key=data and data.stash_id and ("b"..data.stash_id)
     if key and state().boxes[key] then
+        D.invalidate_remote(key)
         removing[key]=data
         pending[key]="box"
         mark()
@@ -256,7 +275,13 @@ function created(data)
     if b then b.missing=true b.online=false pending["b"..b.id]="box" mark() end
 end
 function box_event(box)
-    if box and box.id and box:id() then pending["b"..box:id()]="box" end
+    if box and box.id and box:id() then
+        local key="b"..box:id()
+        pending[key]="box"
+        -- A transfer followed by immediate travel may beat the deferred scan.
+        local b=state().boxes[key]
+        if b then b.scan_failed=true end
+    end
     mark()
 end
 function observe_loss(obj,reason)

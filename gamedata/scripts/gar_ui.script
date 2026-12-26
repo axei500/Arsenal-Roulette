@@ -486,7 +486,7 @@ local function reveal(win)
     local s=win.s
     s.reveal=true
     gar_debug.guard("wheel audio",sound,win,true)
-    s.info="Selected   /   "..s.result[1].name.."     Choose Details for the full result."
+    s.info=S.result_note(s)
 end
 function GARWindow:Animate(now)
     local s=self.s
@@ -650,7 +650,13 @@ function GARWindow:Render()
     if s.tab=="Summary" then hint="Return to the creator to review your equipment and start the game." end
     if s.tab=="Stashes" then hint="Register at an open stash. Select a row and enter a new name above to rename it. See Guide for counts." end
     if s.tab=="Statistics" then hint="Export to the X-Ray log here. To reset statistics, open MCM / Arsenal Roulette / Advanced." end
-    if s.tab=="Randomizer" and not active and not s.result and not s.editSlots and not s.picker and #s.rows==0 then hint=tr("empty") end
+    if s.tab=="Randomizer" and not s.result and not s.editSlots and not s.picker then
+        local p=s.pool
+        if p.cached>0 then
+            hint=(p.copies-p.cached).." verified / "..p.cached.." cached. Remote contents may have changed. Visit the stash and Reconcile to verify."
+        elseif p.refresh then hint="Visit the stash listed in Details and use Reconcile. Daily and Ironman require verified gear."
+        elseif #s.rows==0 then hint=tr("empty") end
+    end
     draw(self.note,clip(s.info~="" and s.info or hint,111),s.info~="" and gold or muted)
 end
 function GARWindow:Act(id,selected)

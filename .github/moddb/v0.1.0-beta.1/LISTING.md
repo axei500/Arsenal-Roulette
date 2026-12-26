@@ -14,7 +14,7 @@ Arsenal Roulette v0.1.0-beta.1 | Public Beta
 
 ## Download description
 
-The first public beta for GAMMA. Install this ZIP with Mod Organizer 2 and enable one copy below the UI and MCM entries. Back up matching .scop and .scoc files before upgrading. Keep custom rules and replace older files completely. Press F8 in the world to open Arsenal Manager. Includes the player guide, FAQ, changelog, permissions and a bug report template. English only.
+The first public beta for GAMMA includes cross-map stash draws. Install this ZIP with Mod Organizer 2 and enable one copy below the UI and MCM entries. Back up matching .scop and .scoc files before upgrading. Keep custom rules and replace older files completely. Press F8 in the world to open Arsenal Manager. Includes the player guide, FAQ, changelog, permissions and a bug report template. English only.
 
 ## Source code
 

@@ -1,0 +1,59 @@
+name: Bug report
+description: Report a crash, incorrect result or other problem in Arsenal Roulette for GAMMA.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please [search existing issues](https://github.com/axei500/Arsenal-Roulette/issues) first. Add details to a matching issue if you find one.
+
+        **Busy Hands or a crash?** Return to the main menu if prompted. Copy the latest X-Ray log from `Anomaly/appdata/logs` before restarting. Keep your last good save pair. You do not need to trigger the error again.
+  - type: input
+    id: version
+    attributes:
+      label: Arsenal Roulette version
+      placeholder: "e.g. v0.1.0-beta.1 or a Git commit"
+    validations:
+      required: true
+  - type: input
+    id: gamma
+    attributes:
+      label: GAMMA build or last update date
+      description: Enter "unknown" if you are unsure.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened and what did you expect?
+      description: Include the exact error text if available.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do just before it happened?
+      description: List the steps and how often the problem occurs. If it only happened once, describe that attempt.
+      placeholder: |
+        1. Open Arsenal Manager with F8.
+        2. Choose Primary and select a repair class.
+        3. Click Spin.
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Save and setup
+      description: New game or existing save? Include the previous addon version if upgrading, relevant MO2 overrides and your resolution for UI problems.
+  - type: textarea
+    id: context
+    attributes:
+      label: Draw, stash or tracking details
+      description: For a draw, include the slot or Journey stage, mode, style, filters and result. For a stash, give both maps, the Cached gear setting, verified and cached counts, and what changed after Reconcile or reload.
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Log excerpt or screenshot
+      description: |
+        Include the first error and nearby `[GAR] spin=` or `[BusyHandsDebug]` lines if available.
+        Issues are public. Remove names, private chat and personal paths. Keep save files and full logs private.

@@ -1,5 +1,9 @@
 Arsenal Roulette | Bug report
 
+Search existing issues and file your report at
+https://github.com/axei500/Arsenal-Roulette/issues
+If you find the same bug, add any new details there.
+
 Give this report a short title, such as “Busy Hands when pressing Spin”.
 Replace the prompts below. Leave anything unknown blank.
 
@@ -14,6 +18,7 @@ Steps to reproduce
 
 Setup
 Arsenal Roulette version (this package is v0.1.0-beta.1)
+For stash issues, give the current map, stash map, mode, verified and cached counts, and whether you restarted.
 GAMMA definition / update date
 Anomaly version, Modded Exes build and renderer if known
 Screen resolution, aspect ratio, UI scaling and language

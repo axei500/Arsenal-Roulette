@@ -56,7 +56,7 @@
     <string id="ui_mcm_gar_gar_randomizer_combat"><text>Combat Ready minimum overall</text></string>
     <string id="ui_mcm_gar_gar_randomizer_part"><text>Combat Ready minimum part</text></string>
     <string id="ui_mcm_gar_gar_randomizer_exclude_eq"><text>Exclude equipped copies</text></string>
-    <string id="ui_mcm_gar_gar_randomizer_include_boxes"><text>Include verified stash contents</text></string>
+    <string id="ui_mcm_gar_gar_randomizer_include_boxes"><text>Include eligible stash contents</text></string>
     <string id="ui_mcm_gar_gar_randomizer_style"><text>Draw style</text></string>
     <string id="ui_mcm_lst_gar_style0"><text>Wheel</text></string>
     <string id="ui_mcm_lst_gar_style1"><text>Horizontal reel</text></string>
@@ -106,5 +106,5 @@
     <string id="gar_better"><text>Higher overall condition</text></string>
     <string id="gar_unknown"><text>Ownership unavailable</text></string>
     <string id="gar_close"><text>Close</text></string>
-    <string id="gar_empty"><text>No eligible items. Check filters and verified storage.</text></string>
+    <string id="gar_empty"><text>No eligible items. Check filters and stash availability.</text></string>
 </string_table>

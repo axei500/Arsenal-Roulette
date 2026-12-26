@@ -12,7 +12,7 @@ function begin_spin(s)
     serial=serial+1
     spin={id=serial,phase="queued"}
     report("0.1.0-beta.1 "..(s.u and "Journey" or "Manager").." slot="..tostring(s.u and s.tab or s.slot)
-        .." mode="..tostring(s.mode).." style="..gar_mcm.get("style").." sounds="..tostring(gar_mcm.get("sounds")))
+        .." mode="..tostring(s.mode).." style="..gar_mcm.get("style").." sounds="..tostring(gar_mcm.get("sounds")).." build=stash.1")
 end
 function spin_phase(name,index,entry)
     if not spin or spin.fatal then return end

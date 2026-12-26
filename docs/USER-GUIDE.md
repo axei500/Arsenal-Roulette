@@ -1,6 +1,6 @@
 # Arsenal Roulette player guide
 
-**v0.1.0-beta.1 | GAMMA | English**
+**v0.1.0-beta.1 | Public beta | GAMMA | English**
 
 ## Inspect and collect
 
@@ -42,8 +42,16 @@ The game can pack up a deployed bag when its last item is removed. An empty box 
 Select a row to see its region, name, availability, item breakdown and tracked equipment. Use **Sort** to cycle name, region and descending item count. Edit the top field and choose **Rename** or **Save**. You can also change participation, unregister or **Show on PDA Map**. **Reconcile** checks carried items and registered boxes currently available to the game.
 
 - **Stored** sums last observations, including cached counts. One physical inventory object counts once. An ammo box counts as one object. Weapons include melee, armor includes helmets, and other includes backpacks and supplies. A question mark means no complete reading. A plus sign marks a lower bound from an older save.
-- **Included** counts participation switches even when a box is offline. **Eligible** counts unique verified stash items using the current mode, equipped suit and global rules before specific slot or search filters. A full loadout may have different restrictions after selecting a new suit.
-- **Verified** means the last scan saw the live box. **Cached** or **Unverified** means the current contents need verification. **Missing** indicates confirmed retirement or a conflicting identity. Only verified copies from participating boxes enter draws. Keep using ordinary inventory controls to retrieve any selection.
+- **Included** counts participation switches even when a box is offline. **Eligible** counts distinct copies under the current mode, equipped suit and global rules before slot and search filters. The header breaks eligible copies down by verification status. A full loadout may have different restrictions after selecting a new suit.
+- **Verified** means a live scan saw the box. Individual items that could not be inspected stay **Last known** and cannot be drawn. **Needs a scan** means the box needs a successful local scan. **Missing** indicates confirmed retirement or a conflicting identity.
+
+### Drawing from another map
+
+The Randomizer starts with **Cached gear** checked. If you leave Jupiter, save in Pripyat and restart the game, ordinary draws still use qualifying equipment saved in included Jupiter stashes. The Manager lists **[Cached]** next to each remote location. Eligible counts refer to copies. Equal variant can show fewer segments when you own duplicates.
+
+The saved readings can be out of date. Look in **Details** for the stash name and region. Visit the stash and use **Overview / Reconcile** to verify its contents. A successful scan replaces the saved list, even if the stash is now empty. Keep using normal inventory controls to collect the item.
+
+Uncheck **Cached gear** to restrict draws to verified copies until the Manager closes. **Daily** and **Ironman** always use verified gear. Other modes apply their usual rules to the saved readings. A copy on the current map that cannot be inspected stays out until a live scan succeeds. A summary or pin alone never supplies a candidate.
 
 ### PDA
 
@@ -51,7 +59,7 @@ Green backpack pins mark participating stashes, yellow pins mark excluded ones a
 
 **Show on PDA Map** requires a charged personal PDA. It opens the native map and requests the saved region and position. With the 3D PDA, allow the draw animation to finish and raise the screen if needed. If exact centering is unavailable, look for the backpack pin in the named region. Focus does not turn hidden markers back on.
 
-Under **MCM / Arsenal Roulette / Stashes and PDA**, all five options default to on. Toggle all Arsenal markers, tooltip contents, excluded pins, empty pins or registration notices independently. The Randomizer setting **Include verified stash contents** is the global switch for stash candidates. Use **where=stash** in the Randomizer to limit a draw to eligible stored gear.
+Under **MCM / Arsenal Roulette / Stashes and PDA**, all five options default to on. Toggle all Arsenal markers, tooltip contents, excluded pins, empty pins or registration notices independently. The Randomizer setting **Include eligible stash contents** controls both local and remote stash candidates. Use **where=stash** in the Randomizer to limit a draw to eligible stored gear.
 
 ## Search and filtering
 
@@ -59,10 +67,11 @@ Use **Pick filters**, click values, then **Next field** or **Show matches**. A s
 
 | Query | Effect |
 | --- | --- |
-| kind=smg,shotgun kit=A,B min=75 part=80 where=stash eq=no | Two categories, either repair class, condition and part floors, verified storage, exclude equipped |
+| kind=smg,shotgun kit=A,B min=75 part=80 where=stash eq=no | Two categories, either repair class, condition and part floors, eligible storage, exclude equipped |
 | state=missing,previous | Catalogue entries with no currently recorded copy |
 | state=duplicates | Variants with multiple records |
-| state=old | Variants with last-known records |
+| state=old | Variants with last-known records in the browser, qualifying cached copies in the Randomizer |
+| state=owned | Verified copies in the Randomizer, variants with a verified copy in the browser |
 | state=repair | Below a readiness threshold or missing required part readings |
 | where=pack max=65 | Carried copies at or below 65 percent |
 | up=yes att=yes picked=no | Modified items with attachments and no recorded accepted draw for that variant |
@@ -74,7 +83,7 @@ Other fields include group, cal, family, variant and state=ready or state=owned.
 ## Draw equipment
 
 1. Choose **Randomizer** and use the **Slot**, **Mode** and **Copy policy** dropdowns. Daily and Expedition lock the slot to **Full**. For a full kit, open **Choose slots**. Sidearm and Melee share a cell. A suit can block a helmet or backpack.
-2. Open **Gun classes**. The letters match the repair badges on your inventory icons. To spin only B and C, press **Deselect all**, tick **B** and **C**, then press **Show matches**. **No badge** appears when you have guns with an unknown or missing repair type. Counts include cached items. Only verified gear enters a draw. Class choices leave other gear available in a full kit. To narrow by weapon type as well, use **Pick filters** and select a **Category**.
+2. Open **Gun classes**. The letters match the repair badges on your inventory icons. To spin only B and C, press **Deselect all**, tick **B** and **C**, then press **Show matches**. **No badge** appears when you have guns with an unknown or missing repair type. Counts include all tracked guns, even those excluded from a draw. Class choices leave other gear available in a full kit. To narrow by weapon type as well, use **Pick filters** and select a **Category**.
 3. Review eligible rows and exclusion reasons. Highlight a copy and press **Exclude copy** to omit it. **Clear exclusions** restores manually excluded copies. **Select all** inside Gun classes restores every class. **Clear** above the list clears both search and class filters. Class choices last until cleared or the Manager closes.
 4. Click **Spin**. The first segment is at the top. Follow the gold pointer clockwise or watch the centre for the current icon, name and repair class. The selected segment and winning close-up stay visible until you act. A full kit shows the first successful slot, then **Details** lists all picks and skipped slots.
 5. Choose **Accept result**, **Reroll**, **To filters** or **Next slot** where available. The **Choose** copy policy exposes **Next copy** for a single-slot variant draw. Accepting logs your choice. Retrieve or equip items through the usual game menus.

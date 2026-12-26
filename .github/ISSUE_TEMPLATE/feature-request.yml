@@ -1,0 +1,27 @@
+name: Feature request
+description: Suggest an improvement to Arsenal Roulette for GAMMA.
+title: "[Request] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please [search existing requests](https://github.com/axei500/Arsenal-Roulette/issues) and add your example if the idea is already there. Keep each new request to one idea.
+  - type: textarea
+    id: situation
+    attributes:
+      label: What are you trying to do?
+      description: Describe a situation in the game and what gets in the way.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would you like to change?
+      description: Explain how it would work from the player's perspective and why it would help.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Workarounds or examples
+      description: Mention any settings or filters you tried. If attaching an image, remove any personal information first.
