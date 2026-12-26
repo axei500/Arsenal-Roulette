@@ -1,0 +1,73 @@
+name: Prepare ModDB release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tested_sha256:
+        description: "SHA-256 of the MO2 ZIP you tested in GAMMA"
+        required: true
+        type: string
+      release_tag:
+        description: "Published GitHub release tag (e.g. v0.1.0-beta.1). Leave blank to build main."
+        required: false
+        type: string
+      tested:
+        description: "I tested that exact ZIP in GAMMA. Save the ModDB files for 7 days in this public repo."
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Require main and a confirmed playtest
+        shell: python3 {0}
+        env:
+          TESTED: ${{ inputs.tested }}
+          TESTED_SHA256: ${{ inputs.tested_sha256 }}
+        run: |
+          import os, re
+          if os.environ["GITHUB_REF"] != "refs/heads/main" or os.environ["TESTED"] != "true":
+              raise SystemExit("Run from main after testing the installer in GAMMA.")
+          if not re.fullmatch(r"[a-fA-F0-9]{64}", os.environ["TESTED_SHA256"].strip()):
+              raise SystemExit("Enter the complete SHA-256 from the tested installer.")
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: source
+          persist-credentials: false
+
+      - name: Build main if no release tag was given
+        if: inputs.release_tag == ''
+        run: python3 -B source/tools/package.py
+
+      - name: Match the tested ZIP and prepare ModDB files
+        id: moddb
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          TESTED_SHA256: ${{ inputs.tested_sha256 }}
+        shell: python3 {0}
+        run: |
+          import os, subprocess, sys
+          from pathlib import Path
+          if os.environ["RELEASE_TAG"]:
+              source = ["--release", os.environ["RELEASE_TAG"]]
+          else:
+              archive, = Path.cwd().glob("Arsenal Roulette-*.zip")
+              source = ["--zip", archive]
+          subprocess.run([sys.executable, "-B", "source/tools/prepare_moddb.py", *source,
+                          "--tested-sha256", os.environ["TESTED_SHA256"], "--out", "handoff"], check=True)
+
+      - name: Save the ModDB submission folder
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ModDB-${{ steps.moddb.outputs.tag }}-extract-first
+          path: handoff/
+          if-no-files-found: error
+          retention-days: 7

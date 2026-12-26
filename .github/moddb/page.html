@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arsenal Roulette $tag · ModDB</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--amber:#f2c579;--line:#42493f;--soft:#bcc4b9}
+body{margin:0;background:#111713;color:#eff1e9;font:16px/1.5 "Segoe UI",sans-serif}
+main{width:min(1100px,93%);margin:32px auto 64px}
+header,section,.details{border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#1a221d}
+header{display:grid;grid-template-columns:1fr 40%;align-items:center;margin-bottom:16px}
+header>div,.details,section{padding:21px 24px}
+img{display:block;width:100%;height:auto}
+h1,h2{line-height:1.15;margin:7px 0 14px;letter-spacing:-.03em}
+h1{font-size:clamp(28px,4vw,48px)}
+h2{font-size:24px;margin:26px 0 13px}
+small,.hold,.action,button{font-weight:650;font-size:14px}
+small{color:var(--amber);letter-spacing:.14em;text-transform:uppercase}
+p{margin:0 0 14px;color:var(--soft);max-width:70ch}
+.hold,.action{display:inline-block;padding:8px 14px;border:1px solid #a0885a;border-radius:4px;color:var(--amber);background:#352f20}
+.action{color:#141b16;background:var(--amber);text-decoration:none}
+a{color:var(--amber);text-underline-offset:3px}
+code{word-break:break-all;font-size:14px;color:#d0d5cf}
+.details{display:grid;gap:8px}
+nav{display:flex;flex-wrap:wrap;gap:6px 25px}
+section{position:relative;margin:10px 0}
+label{display:block;font-weight:600;line-height:26px}
+textarea{display:block;resize:vertical;margin-top:12px;width:100%;min-height:44px;background:#101613;font:400 16px/1.48 "Segoe UI",sans-serif;color:#ebece7;border:1px solid var(--line);border-radius:4px;padding:10px 12px}
+button{position:absolute;right:24px;top:16px;cursor:pointer;background:#29342b;color:var(--amber);border:1px solid #606956;border-radius:4px;padding:6px 16px}
+button:hover,a.action:hover{filter:brightness(1.2)}
+:focus-visible{outline:2px solid var(--amber);outline-offset:3px}
+@media(max-width:740px){header{grid-template-columns:1fr}header>div,.details,section{padding:15px}img{max-height:200px;object-fit:contain}button{position:static;margin-top:8px}textarea{font-size:15px;min-height:75px}}
+</style>
+<main>
+<header>
+  <div>
+    <small>ModDB &nbsp; / &nbsp; GAMMA &nbsp; / &nbsp; $tag</small>
+    <h1>Arsenal Roulette</h1>
+    <p>Use the Anomaly addon form for the first release. For updates, edit the existing listing. This page works offline and submits nothing.</p>
+    $action
+  </div>
+  <img src="Artwork/$image" alt="Arsenal Roulette public beta artwork">
+</header>
+<div class="details">
+  <small>Player download</small>
+  <strong>Installer / $name</strong>
+  <code>SHA-256 &nbsp; $digest</code>
+  <p>Upload just this ZIP as the addon file. Keep the artwork and gallery separate. Check the listing and download before announcing the release.</p>
+  <nav><a href="Listing.txt">Plain text listing</a><a href="Artwork/$image">Cover image</a><a href="Artwork/Arsenal-Roulette-Emblem.png">Emblem</a>$gallery $github</nav>
+</div>
+<h2>Listing fields</h2>
+<p>Copy each field into ModDB and review the formatting before submitting.</p>
+$fields
+</main>
+<script>
+for(const button of document.querySelectorAll('button')){
+  const field=button.closest('section').querySelector('textarea')
+  button.setAttribute('aria-label','Copy '+field.parentNode.firstChild.textContent)
+  button.addEventListener('click',async()=>{
+    field.focus()
+    field.select()
+    try{
+      await navigator.clipboard.writeText(field.value)
+      button.textContent='Copied'
+    }catch{
+      button.textContent='Press Ctrl+C'
+    }
+    setTimeout(()=>button.textContent='Copy',2400)
+  })
+}
+</script>
+</html>

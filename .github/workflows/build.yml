@@ -1,0 +1,81 @@
+name: Build MO2 ZIP
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      keep_zip:
+        description: "Make the main branch ZIP downloadable for 7 days (public repository)"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: source
+          persist-credentials: false
+
+      - name: Validate files and build the installer
+        run: python3 -B source/tools/package.py
+
+      - name: Install Lua runtimes
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends luajit lua5.3
+
+      - name: Test the packaged scripts and record the checksum
+        shell: python3 {0}
+        run: |
+          from pathlib import Path
+          import hashlib, os, subprocess, zipfile
+
+          # The packager writes one versioned ZIP beside the source directory.
+          archive, = Path.cwd().glob("Arsenal Roulette-*.zip")
+          target = Path.cwd() / "installed"
+          with zipfile.ZipFile(archive) as package:
+              package.extractall(target)
+          scripts = sorted(target.glob("gamedata/scripts/*.script"))
+          smoke = Path.cwd() / "source/tools/smoke.lua"
+          for lua in ("luajit", "lua5.3"):
+              subprocess.run([lua, smoke, *scripts], cwd=target, check=True)
+
+          digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              print("### MO2 package checks passed", file=summary)
+              print(f"\n{archive.name}\n\nCommit `{os.environ['GITHUB_SHA']}`", file=summary)
+              print(f"\nSHA-256 `{digest}`", file=summary)
+              print("\nTest this ZIP in GAMMA before publishing a release.", file=summary)
+
+      - name: Check the ModDB preview when listing copy is available
+        shell: python3 {0}
+        run: |
+          from pathlib import Path
+          import subprocess, sys
+
+          archive, = Path.cwd().glob("Arsenal Roulette-*.zip")
+          tag = "v" + archive.stem.removeprefix("Arsenal Roulette-")
+          if (Path("source/.github/moddb") / tag).is_dir():
+              subprocess.run([sys.executable, "-B", "source/tools/prepare_moddb.py",
+                              "--zip", archive, "--preview", "--out", "preview"], check=True)
+          else:
+              print(f"No ModDB listing prepared for {tag} yet.")
+
+      - name: Save the requested installer without wrapping it in another ZIP
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.keep_zip
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: "Arsenal Roulette-*.zip"
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
