@@ -1,0 +1,99 @@
+-- Entry point. Register once on AXR start. All real game mutations remain in GAMMA.
+local loaded=false
+local emergency=false
+local D,T=gar_database,gar_tracker
+local function restore(m)
+    emergency=false
+    T.reset()
+    gar_ui.reset()
+    D.restore(nil)
+    if m and m.gar_arsenal and not gar_debug.guard("load",D.restore,m.gar_arsenal) then
+        D.protect(m.gar_arsenal)
+    end
+    loaded=true
+end
+local function native_warning(offender)
+    -- GAMMA requests a temporary save after this callback, even when the
+    -- warning occurred outside our UI. Only attribute active spins to GAR.
+    emergency=true
+    gar_debug.native_error(offender)
+end
+local function save(m)
+    -- The engine writes a temporary save inside its native error handler.
+    -- Do not enter the inventory API again while that handler is active.
+    local skip=emergency
+    emergency=false
+    if not skip and not gar_debug.spin_failed() and D.ready() and gar_mcm.get("tracking") and gar_mcm.get("enabled") then
+        gar_debug.guard("save refresh",T.reconcile,true)
+    end
+    m.gar_arsenal=D.save()
+end
+local function first()
+    if not loaded then restore(alife_storage_manager.get_state()) end
+    loaded=false
+    local journey=gar_new_game.take_journey()
+    if journey and gar_mcm.get("stats") then D.data().journey=journey end
+    if gar_mcm.get("tracking") and gar_mcm.get("enabled") then
+        gar_debug.guard("initial scan",T.reconcile,true)
+    else gar_debug.guard("retire markers",gar_map.sync) end
+    gar_debug.log("First update. Schema "..D.data().schema.." / game "..tostring(GAME_VERSION).." / modded exes "..tostring(MODDED_EXES_VERSION or (get_modded_exes_version and get_modded_exes_version()) or "?"))
+end
+local function changed()
+    gar_mcm.invalidate()
+    D.mark_old()
+    D.reindex()
+    if db and db.actor and level.present() then gar_debug.guard("marker options",gar_map.sync) end
+    T.mark()
+end
+local function inspect_menu(name)
+    if name=="UIInventory" then T.mark() end
+end
+local function key(dik)
+    if not gar_mcm.get("enabled") or not dik or dik<=0 or dik~=gar_mcm.get("key") then return end
+    if not (level.present() and db.actor and db.actor:alive()) or (level.main_input_receiver and level.main_input_receiver()) then return end
+    gar_ui.open()
+end
+local function fired(_,weapon)
+    if weapon and gar_mcm.get("usage") and gar_mcm.get("tracking") and gar_mcm.get("enabled") then D.fired(weapon:id(),T.now()) end
+end
+local function chain_dismantle(name)
+    local base=item_parts[name]
+    if type(base)~="function" then return end
+    item_parts[name]=function(obj,...)
+        gar_debug.guard("dismantle",T.observe_loss,obj,"dismantled")
+        return base(obj,...)
+    end
+end
+local function register(name,fn)
+    RegisterScriptCallback(name,function(...) return gar_debug.guard(name,fn,...) end)
+end
+local registered=false
+function on_game_start()
+    if registered then return end
+    registered=true
+    register("load_state",restore)
+    register("on_luabind_fatal_error",native_warning)
+    register("save_state",save)
+    register("actor_on_first_update",first)
+    register("on_before_level_changing",function() D.mark_old() D.data().expedition=nil end)
+    register("on_option_change",changed)
+    register("on_key_press",key)
+    register("actor_on_weapon_fired",fired)
+    register("actor_on_update",T.update)
+    for _,k in ipairs({"actor_on_item_take","actor_on_item_drop","actor_item_to_slot","actor_item_to_ruck","actor_on_trade","actor_on_item_buy"}) do
+        register(k,T.mark)
+    end
+    register("actor_on_item_sell",function(o) T.observe_loss(o,"sold") end)
+    register("actor_on_item_take_from_box",T.box_event)
+    register("actor_on_item_put_in_box",T.box_event)
+    register("actor_on_stash_create",T.created)
+    register("actor_on_stash_remove",T.removal_requested)
+    register("server_entity_on_unregister",T.unregistered)
+    register("GUI_on_show",inspect_menu)
+    register("GUI_on_hide",inspect_menu)
+    gar_debug.guard("creator install",gar_new_game.install)
+    gar_debug.guard("loot install",gar_ownership.install)
+    gar_debug.guard("stash install",gar_stash_ui.install)
+    chain_dismantle("disassembly_weapon")
+    chain_dismantle("disassembly_outfit")
+end

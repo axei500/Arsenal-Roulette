@@ -1,0 +1,72 @@
+-- Both displays illustrate a winner chosen from the complete eligible pool.
+function plan(rows,winner,duration,style)
+    if not winner or #rows==0 then return end
+    local others={}
+    for _,e in ipairs(rows) do
+        if e~=winner and (not winner.key or e.key~=winner.key) then others[#others+1]=e end
+    end
+    local wheel=style~="Reel"
+    local total=#others+1
+    local instant=duration<=0 or total==1
+    local n,start,travel,target
+    if wheel then
+        -- Every eligible entry owns one fixed sector. The presentation
+        -- shuffle happens after the randomizer has selected the winner.
+        n=total
+        target=math.random(n)
+        -- Randomize both the layout and the distance. At the default four
+        -- seconds the pointer makes one full turn plus 0..n-1 more stops.
+        local span=math.max(1,math.floor(n*math.min(1,duration/4)))
+        travel=instant and 0 or math.random(span,math.max(2,2*span-1))
+        start=(target-1-travel)%n
+    else
+        -- Keep two neighbours on each side of the reel's central card.
+        travel=instant and 0 or math.min(8,math.floor(duration*2))
+        n=math.min(total,travel+5)
+        start=2
+        target=(start+travel)%n+1
+    end
+    local entries={[target]=winner}
+    local p=1
+    for i=1,n do
+        if i~=target then
+            local j=math.random(p,#others)
+            others[p],others[j]=others[j],others[p]
+            entries[i]=others[p]
+            p=p+1
+        end
+    end
+    return {n=n,entries=entries,target=target,travel=travel,duration=duration,total=total,
+        start=start,wheel=wheel}
+end
+-- Integrate a smoothstep velocity ramp, then mirror it for the longer brake.
+-- The two ramps cover half their time at cruise speed. Normalizing the area
+-- keeps distance, velocity and acceleration continuous at both joins.
+local ramp,brake=0.15,0.45
+local area=1-(ramp+brake)/2
+local function distance(t)
+    return t*t*t*(1-t/2)
+end
+local function progress(t)
+    if t<ramp then return ramp*distance(t/ramp)/area end
+    if t>1-brake then return 1-brake*distance((1-t)/brake)/area end
+    return (t-ramp/2)/area
+end
+local function smooth(x)
+    x=math.max(0,math.min(1,x))
+    return x*x*(3-2*x)
+end
+function frame(plan,elapsed)
+    local t=(plan.duration<=0 or plan.travel==0) and 1 or math.min(1,math.max(0,elapsed/plan.duration))
+    local position=plan.start+plan.travel*progress(t)
+    local nearest=math.floor(position+0.5)
+    -- Accent the winner only in the last 18% of the final step.
+    local settle=smooth(1-(plan.start+plan.travel-position)/0.18)
+    return position,nearest%plan.n+1,t==1,settle
+end
+
+-- The face extends 82 units on each side inside a 952-unit strip. Fade it
+-- out completely before recycling its control, even on a narrow aspect ratio.
+function opacity(dx,settle)
+    return smooth((394-math.abs(dx))/(128-52*settle))
+end

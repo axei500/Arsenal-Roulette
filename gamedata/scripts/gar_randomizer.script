@@ -1,0 +1,156 @@
+local opt=gar_mcm.get
+local function current_armor()
+    for _,r in pairs(gar_database.data().items) do
+        if r.verified and r.loc=="pack" and r.eq==7 then return r end
+    end
+end
+local function blocks(armor,slot)
+    return armor and ((slot=="Helmet" and not armor.allow_h) or (slot=="Backpack" and not armor.allow_b))
+end
+local function excluded(r,c,slot,f,mode,banned,used,armor)
+    if not c or not gar_catalogue.fits(c,slot) then return "Wrong slot" end
+    if not r.verified then return "Last known" end
+    if blocks(armor,slot) then return "Blocked by armor" end
+    if banned[r.uid] or used[r.uid] then return "Excluded / in use" end
+    if r.loc~="pack" then
+        local b=gar_database.data().boxes[r.loc]
+        if not opt("include_boxes") or not opt("stashes") then return "Stored" end
+        if not b or not b.included then return "Stash excluded" end
+        if b.missing or not b.online or b.map~=level.name() then return "Unavailable" end
+    end
+    if opt("exclude_eq") and r.eq then return "Equipped" end
+    if r.cond<opt("minimum") then return "Minimum" end
+    if mode=="Combat Ready" and not gar_filters.ready(r,c) then return "Not ready" end
+    local why=gar_filters.metadata(f,c) or gar_filters.copy(f,r,c)
+    if why then return why end
+    if not gar_filters.status(f,c,gar_database.copies(c.v)) then return "Status" end
+end
+function pool(slot,f,mode,banned,used,plannedArmor)
+    local armor=plannedArmor
+    if plannedArmor==nil and (slot=="Helmet" or slot=="Backpack") then armor=current_armor() end
+    local p={rows={},groups={},copies=0,variants=0,excluded=0,reasons={}}
+    for _,r in pairs(gar_database.data().items) do
+        local c=gar_catalogue.get(r.sec)
+        local reason=excluded(r,c,slot,f,mode,banned or {},used or {},armor)
+        if reason then
+            p.reasons[reason]=(p.reasons[reason] or 0)+1
+            p.excluded=p.excluded+1
+        else
+            local one={r=r,c=c,sec=r.sec,name=c.name,key=r.uid}
+            p.rows[#p.rows+1]=one
+            p.copies=p.copies+1
+            if not p.groups[c.v] then p.groups[c.v]={} p.variants=p.variants+1 end
+            local t=p.groups[c.v]
+            t[#t+1]=one
+        end
+    end
+    table.sort(p.rows,function(a,b) if a.name==b.name then return a.key<b.key end return a.name<b.name end)
+    return p
+end
+-- Count each physical copy once, independently of slot overlap and ticket weighting.
+local group_slot={Weapons="Primary",Melee="Melee",Armor="Armor",Helmets="Helmet",Backpacks="Backpack"}
+function eligible_stored(mode)
+    local total,byBox=0,{}
+    local armor=current_armor()
+    local f,empty=gar_filters.parse(""),{}
+    for _,r in pairs(gar_database.data().items) do
+        if r.loc~="pack" then
+            local c=gar_catalogue.get(r.sec)
+            if c and not excluded(r,c,group_slot[c.group],f,mode,empty,empty,armor) then
+                total=total+1
+                byBox[r.loc]=(byBox[r.loc] or 0)+1
+            end
+        end
+    end
+    return total,byBox
+end
+function rank(a,b)
+    if a.r.cond~=b.r.cond then return a.r.cond>b.r.cond end
+    if a.r.pmin~=b.r.pmin then return (a.r.pmin or -1)>(b.r.pmin or -1) end
+    return a.key<b.key
+end
+function tickets(p,mode,copyMode)
+    local t={}
+    for v,group in pairs(p.groups) do
+        table.sort(group,rank)
+        if mode=="Equal item" then
+            for _,e in ipairs(group) do t[#t+1]={entry=e,w=1} end
+        else
+            local e=copyMode=="Random" and group[math.random(#group)] or group[1]
+            local weight=1
+            if mode=="Forgotten Arsenal" then weight=1/math.sqrt(1+(gar_database.data().usage[v] or 0))
+            elseif mode=="Repair Challenge" then
+                local worst=101
+                for _,it in ipairs(group) do
+                    local score=math.min(it.r.cond,it.r.pmin or 100)
+                    if score<worst then e,worst=it,score end
+                end
+                weight=1+(100-worst)/12
+            end
+            t[#t+1]={entry=e,w=weight}
+        end
+    end
+    table.sort(t,function(a,b) return a.entry.key<b.entry.key end)
+    return t
+end
+function choose(tickets)
+    local total=0
+    for _,e in ipairs(tickets) do total=total+e.w end
+    local x=math.random()*total
+    for i,e in ipairs(tickets) do
+        x=x-e.w
+        if x<0 or i==#tickets then return e.entry end
+    end
+end
+function draw(p,mode,copyMode)
+    if p.copies==0 then return end
+    return choose(tickets(p,mode,copyMode))
+end
+-- Each cell and each serial can appear once. Reserve constrained cells first.
+function full(slots,f,mode,banned,copyMode)
+    local results,used,occupied,missed={},{},{},{}
+    local armor=current_armor()
+    for _,slot in ipairs({"Armor","Helmet","Backpack","Sidearm","Melee","Primary","Secondary"}) do
+        if slots[slot] then
+            local cell=gar_catalogue.cell(slot)
+            local blocked=occupied[cell] or blocks(armor,slot)
+            local pick
+            if not blocked then pick=draw(pool(slot,f,mode,banned,used,armor or false),mode,copyMode) end
+            if pick then
+                if slot=="Armor" then armor=pick.r end
+                occupied[cell],used[pick.key],pick.slot=true,true,slot
+                results[#results+1]=pick
+            else missed[#missed+1]=slot..(blocked and " blocked" or " empty") end
+        end
+    end
+    return results,missed
+end
+function locked(mode,slot,day)
+    local l=gar_database.data().locks
+    if mode=="Daily" then return l.daily==day end
+    return mode=="Ironman" and l["iron"..slot]~=nil
+end
+function accept(results,mode,slot,day,reserved,filter,banned)
+    if #results==0 or (locked(mode,slot,day) and not (mode=="Daily" and reserved)) then return false end
+    local d=gar_database.data()
+    local armor=current_armor()
+    local occupied,used={},{}
+    for _,pick in ipairs(results) do
+        local r=d.items[tostring(pick.r.id)]
+        if not r or not r.verified or r.uid~=pick.key or r.v~=pick.c.v or r.loc~=pick.r.loc then return false end
+        local dest=pick.slot or slot
+        local cell=gar_catalogue.cell(dest)
+        if not cell or occupied[cell] or used[r.uid] or blocks(armor,dest) then return false end
+        if excluded(r,gar_catalogue.get(r.sec),dest,filter or gar_filters.parse(""),mode,banned or {},used,armor) then return false end
+        if dest=="Armor" then armor=r end
+        occupied[cell],used[r.uid]=true,true
+        pick.r=r
+    end
+    if mode=="Ironman" then d.locks["iron"..slot]=day end
+    for _,pick in ipairs(results) do
+        local v=pick.c.v
+        d.picked[v]=(d.picked[v] or 0)+1
+    end
+    gar_database.count("accepted")
+    return true
+end

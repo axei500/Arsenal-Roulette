@@ -1,0 +1,168 @@
+-- Reuse the hidden Put All area in personal inventory and the free header in box loot.
+-- Reset runs twice for loot and is also wrapped by GAMMA stash_capacities.
+local T,D=gar_tracker,gar_database
+local installed=false
+local function partner(win)
+    if not (win.mode=="loot" and win.npc_is_box and win.npc_id and win.npc_dialog and win.GetPartner
+        and win.Register and win.AddCallback and T.can_register()) then return end
+    local o=win:GetPartner()
+    if not (T.supported(o) and o:id()==win.npc_id) then return end
+    return o
+end
+local function hide(p)
+    if not p then return end
+    for _,w in ipairs(p.controls) do w:Show(false) end
+end
+local function render(p)
+    hide(p)
+    local b=D.data().boxes[p.key]
+    if not b then
+        p.register:Show(true)
+        return
+    end
+    if b.missing or b.token~=p.token then
+        p.title:SetText("Review old entry in Arsenal / Stashes")
+        p.title:Show(true)
+        return
+    end
+    p.title:SetText("Registered with Arsenal   /   "..(b.included and "Included" or "Excluded"))
+    p.title:Show(true)
+    if p.editing then
+        p.input:Show(true)
+        p.rename:TextControl():SetText("Save name")
+        p.cancel:Show(true)
+    else
+        p.name:SetText(b.name)
+        p.name:Show(true)
+        p.rename:TextControl():SetText("Rename Stash")
+        p.toggle:TextControl():SetText(b.included and "Exclude from Roulette" or "Include in Roulette")
+        p.remove:TextControl():SetText(p.confirm and "Confirm" or "Unregister Stash")
+        p.toggle:Show(true)
+        p.remove:Show(true)
+    end
+    p.rename:Show(true)
+end
+local function act(win,p,action)
+    if not win:IsShown() then return end
+    local o=partner(win)
+    if not o or not o:position() or p.key~="b"..o:id() or p.token~=T.identity(o) or level.name()~=p.map
+        or o:position():distance_to(db.actor:position())>4 then hide(p) return end
+    local b=D.data().boxes[p.key]
+    if not b then
+        if action=="Register" then T.register(o) end
+    elseif not b.missing and b.token==p.token then
+        if action=="Rename" and not p.editing then
+            p.input:SetText(b.name)
+            p.editing,p.confirm=true,nil
+            render(p)
+            return
+        elseif action=="Rename" or (action=="Commit" and p.editing) then
+            if not D.clean_name(p.input:GetText()) then return end
+            T.manage(p.key,"Rename",p.input:GetText())
+        elseif action=="Remove" and not p.confirm then
+            p.confirm=true
+            render(p)
+            return
+        elseif action=="Remove" or action=="Toggle" then T.manage(p.key,action) end
+    end
+    p.confirm,p.editing=nil,nil
+    render(p)
+end
+local function guarded(win,fn,...)
+    -- Hiding an edit control can synchronously commit text on some UI stacks.
+    if win.gar_stash_busy then return end
+    win.gar_stash_busy=true
+    gar_debug.guard("stash controls",fn,win,...)
+    win.gar_stash_busy=nil
+end
+local function create(win)
+    local xml=CScriptXmlInit()
+    xml:ParseFile("gar_manager.xml")
+    for _,path in ipairs({"register","rename","toggle","remove","cancel","input","label"}) do
+        assert(xml.NodeExist and xml:NodeExist(path,0),"Missing GAR template "..path)
+    end
+    local parent=win.npc_dialog
+    local p={controls={}}
+    local function place(w,x,y,width,height)
+        w:Show(false)
+        p.controls[#p.controls+1]=w
+        w:SetWndPos(vector2():set(x,y))
+        w:SetWndSize(vector2():set(width,height))
+        return w
+    end
+    local function bind(w,name,event)
+        local id="gar_stash_"..name
+        win:Register(w,id)
+        win:AddCallback(id,event,function()
+            guarded(win,act,p,name)
+        end,win)
+        return w
+    end
+    local function button(name,text,x)
+        local w=xml:Init3tButton(name:lower(),parent)
+        w:Show(false)
+        p.controls[#p.controls+1]=w
+        w:SetWndPos(vector2():set(x,76))
+        w:TextControl():SetText(text)
+        return bind(w,name,ui_events.BUTTON_CLICKED)
+    end
+    p.title=place(xml:InitTextWnd("label",parent),18,17,335,23)
+    p.title:SetTextColor(GetARGB(255,230,185,101))
+    p.name=place(xml:InitTextWnd("label",parent),18,43,335,26)
+    p.input=bind(place(xml:InitEditBox("input",parent),16,43,338,26),"Commit",ui_events.EDIT_TEXT_COMMIT)
+    p.register=button("Register","Register with Arsenal",16)
+    p.rename=button("Rename","Rename Stash",15)
+    p.toggle=button("Toggle","",111)
+    p.remove=button("Remove","Unregister Stash",253)
+    p.cancel=button("Cancel","Cancel",117)
+    return p
+end
+local function inventory(win)
+    local visible=win.mode=="inventory" and gar_mcm.get("enabled") and gar_mcm.get("inventory_button")
+    if win.gar_manager then win.gar_manager:Show(visible) return end
+    if not (visible and win.player_dialog and win.Close and win.Register and win.AddCallback) then return end
+    local xml=CScriptXmlInit()
+    xml:ParseFile("gar_manager.xml")
+    if not (xml.NodeExist and xml:NodeExist("arsenal",0)) then return end
+    local w=xml:Init3tButton("arsenal",win.player_dialog)
+    win.gar_manager=w
+    win:Register(w,"gar_inventory_manager")
+    win:AddCallback("gar_inventory_manager",ui_events.BUTTON_CLICKED,function()
+        if win.mode~="inventory" or not win:IsShown() or not w:IsShown() then return end
+        if not (gar_mcm.get("enabled") and gar_mcm.get("inventory_button") and db.actor and db.actor:alive()) then return end
+        win:Close()
+        gar_debug.guard("inventory manager",gar_ui.open)
+    end,win)
+end
+local function reset(win)
+    local p=win.gar_stash
+    hide(p)
+    local o=partner(win)
+    if not o then return end
+    if not p then
+        if win.gar_stash_failed then return end
+        win.gar_stash_failed=true
+        p=create(win)
+        win.gar_stash=p
+        win.gar_stash_failed=nil
+    end
+    p.key,p.token,p.map="b"..o:id(),T.identity(o),level.name()
+    p.confirm,p.editing=nil,nil
+    render(p)
+    if D.data().boxes[p.key] then T.mark() end
+end
+function install()
+    if installed then return end
+    local class=ui_inventory and ui_inventory.UIInventory
+    assert(class and class.Reset,"UIInventory.Reset unavailable")
+    local base=class.Reset
+    class.Reset=function(self,...)
+        local result=base(self,...)
+        if self.gar_manager or self.mode=="inventory" then guarded(self,inventory) end
+        if self.gar_stash or (self.mode=="loot" and self.npc_is_box) then
+            guarded(self,reset)
+        end
+        return result
+    end
+    installed=true
+end

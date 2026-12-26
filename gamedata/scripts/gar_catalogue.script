@@ -1,0 +1,104 @@
+-- Runtime classification. Never cache client or server objects here.
+local cache, rules, kits, catalogue = {}, nil, {}, nil
+local function read(sec,field)
+    local s=ini_sys:r_string_ex(sec,field)
+    if s and s~="" then return s end
+    return nil
+end
+local function load_rules()
+    if rules then return end
+    rules={}
+    local ltx=ini_file("arsenal_roulette\\rules.ltx")
+    for _,name in ipairs({"family","variant","include","exclude","category","repair","factions","exclude_factions"}) do
+        local group={}
+        for i=0,(ltx:line_count(name) or 0)-1 do
+            local ok,k,v=ltx:r_line(name,i,"","")
+            if ok and k and v then group[k]=v end
+        end
+        rules[name]=group
+    end
+end
+function rule(group,k)
+    load_rules()
+    return rules[group][k]
+end
+function label(sec) return gar_labels.item(sec) end
+-- Match the inventory's Add_Repair_Icon on the actual item section.
+local function classify(s)
+    if not ini_sys:section_exist(s) then return end
+    local sl=tonumber(read(s,"slot"))
+    if not sl then return end
+    sl=sl+1
+    local kind=read(s,"kind") or read(s,"class")
+    local typ
+    if sl==1 and (kind=="w_melee" or read(s,"class")=="WP_KNIFE") then typ="Melee"
+    elseif (sl==2 or sl==3) and read(s,"ammo_class") and not IsItem("fake_ammo_wpn",s) then typ="Weapons"
+    elseif sl==7 and IsItem("outfit",s) then typ="Armor"
+    elseif sl==12 and IsItem("helmet",s) then typ="Helmets"
+    elseif sl==13 and IsItem("backpack",s) then typ="Backpacks" end
+    if not typ or not read(s,"inv_name") then return end
+    local parent=read(s,"parent_section")
+    local v=rule("variant",s) or (typ=="Weapons" and parent) or s
+    if not ini_sys:section_exist(v) then v=s end
+    local section_repair=read(s,"repair_type")
+    local badge=typ=="Weapons" and (gar_labels.badge(section_repair) or "?") or nil
+    local raw=badge and (section_repair or "-") or read(v,"repair_type") or section_repair or "-"
+    local known=badge and badge~="?" and ("Type "..badge.." / "..raw) or nil
+    local ammo=read(s,"ammo_class") or ""
+    local first=ammo:match("[^,%s]+")
+    local cal=first and first:gsub("^ammo_",""):match("^[^_]+")
+    local cat=rule("category",v) or kind or typ
+    local item={sec=s,v=v,name=label(v),group=typ,cat=cat,slot=sl,raw=raw,
+        gun_class=badge,repair=rule("repair",raw) or known or kits[raw] or raw,family=rule("family",v) or v,
+        ammo=ammo,caliber=cal or "-"}
+    return item
+end
+function get(s)
+    if not s then return end
+    if cache[s]==nil then cache[s]=classify(s) or false end
+    return cache[s] or nil
+end
+local function visible(s)
+    if rule("exclude",s)=="true" then return false end
+    if (tonumber(read(s,"inv_grid_width")) or 0)<=0 or (tonumber(read(s,"inv_grid_height")) or 0)<=0 then return false end
+    if rule("include",s)=="true" then return true end
+    if ini_sys:r_bool_ex(s,"quest_item",false) or (tonumber(read(s,"cost")) or 0)<=0 then return false end
+    for _,pat in ipairs({"^mp_","^tch_","_base","_npc","^npc_","_debug","^debug","_test","_fake","_dummy","_unusable","_hud$","_placeholder"}) do
+        if s:find(pat) then return false end
+    end
+    return true
+end
+function build(force)
+    if catalogue and not force then return catalogue end
+    cache,rules,kits={ },nil,{}
+    gar_labels.reset()
+    load_rules()
+    local sections={}
+    ini_sys:section_for_each(function(s)
+        if ini_sys:line_exist(s,"repair_only") and read(s,"inv_name") then
+            local raw=read(s,"repair_only")
+            local title=game.translate_string(read(s,"inv_name"))
+            local letter=title:match("Type%s+([A-Z])%s")
+            if raw and not raw:find(",") and letter then kits[raw]="Type "..letter.." / "..raw end
+        end
+        if ini_sys:line_exist(s,"slot") then sections[#sections+1]=s end
+        return false
+    end)
+    local out={}
+    for _,s in ipairs(sections) do
+        local c=get(s)
+        if c and c.v==s and visible(s) then out[s]=c end
+    end
+    catalogue=out
+    return out
+end
+function fits(c,slot)
+    if slot=="Primary" then return c.slot==3 or c.slot==2 end
+    if slot=="Secondary" then return c.slot==2 or c.slot==3 end
+    if slot=="Sidearm" then return c.slot==2 end
+    return (slot=="Melee" and c.slot==1) or (slot=="Armor" and c.slot==7)
+        or (slot=="Helmet" and c.slot==12) or (slot=="Backpack" and c.slot==13)
+end
+function cell(slot)
+    return ({Primary=3,Secondary=2,Sidearm=1,Melee=1,Armor=7,Helmet=12,Backpack=13})[slot]
+end

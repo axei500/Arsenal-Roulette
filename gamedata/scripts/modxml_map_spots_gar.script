@@ -1,0 +1,27 @@
+-- Loaded early by GAMMA DXML. Do not query MCM or world state here.
+local installed=false
+local colors={active={110,235,135},excluded={255,206,74},empty={178,189,193}}
+local function inject(path,xml)
+    if path~=[[ui\map_spots.xml]] and path~=[[ui\map_spots_16.xml]] and path~=[[ui\map_spots_21.xml]] then return end
+    for state,color in pairs(colors) do
+        local name="gar_stash_"..state
+        if not xml:query(name)[1] then
+            local fragment=string.format([[
+                <%s><level_map spot="%s_pin"/></%s>
+                <%s_pin width="12" height="12" alignment="c" stretch="1" scale="1" scale_min="1" scale_max="1.5">
+                    <texture a="255" r="%d" g="%d" b="%d">ui\gar\marker</texture>
+                </%s_pin>
+            ]],name,name,name,name,color[1],color[2],color[3],name)
+            assert(xml:insertFromXMLString(fragment),"Cannot insert "..name)
+        end
+    end
+    ready=true
+end
+function on_xml_read()
+    if installed then return end
+    installed=true
+    RegisterScriptCallback("on_xml_read",function(path,xml)
+        local ok,err=pcall(inject,path,xml)
+        if not ok then ready=false printf("! [GAR] map XML | %s",tostring(err)) end
+    end)
+end

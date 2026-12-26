@@ -1,0 +1,84 @@
+-- Space-separated terms. Commas or pipes express OR within a field.
+local keys={kind=true,kit=true,cal=true,family=true,where=true,group=true,variant=true,up=true,att=true,eq=true,used=true,ammo=true,picked=true,min=true,max=true,part=true,cost=true,state=true}
+function parse(text)
+    local f={text=text or "",words={}}
+    for word in f.text:lower():gmatch("%S+") do
+        local k,v=word:match("^(%a+)=(.+)$")
+        if k and keys[k] then
+            if k=="min" or k=="max" or k=="part" or k=="cost" then
+                f[k]=tonumber(v)
+                if not f[k] then f.error="Invalid number for "..k end
+            else
+                f[k]=f[k] or {}
+                for x in v:gmatch("[^,|]+") do f[k][#f[k]+1]=x:gsub("_"," ") end
+            end
+        elseif k then f.error="Unknown filter "..k
+        else f.words[#f.words+1]=word:gsub("_"," ") end
+    end
+    return f
+end
+local function matches(terms,value,strict)
+    if not terms then return true end
+    local s=tostring(value):lower():gsub("_"," ")
+    for _,q in ipairs(terms) do
+        if s==q or (not strict and s:find(q,1,true)) then return true end
+    end
+    return false
+end
+function metadata(f,c)
+    if f.error then return f.error end
+    if f.classes and c.group=="Weapons" and not f.classes[c.gun_class] then return "Gun class" end
+    if not matches(f.kind,c.cat) then return "Category" end
+    if not matches(f.group,c.group) then return "Group" end
+    if not matches(f.family,c.family) then return "Family" end
+    if not matches(f.cal,c.caliber.." "..c.ammo) then return "Caliber" end
+    if not matches(f.variant,c.v) then return "Variant" end
+    if f.kit then
+        local found=false
+        local badge=c.gun_class
+        local letter=badge and badge~="?" and badge:lower() or c.repair:lower():match("^type (%a) ")
+        for _,q in ipairs(f.kit) do
+            if (#q==1 and letter==q) or (#q>1 and matches({q},c.repair.." "..c.raw)) then found=true end
+        end
+        if not found then return "Kit" end
+    end
+    for _,q in ipairs(f.words) do
+        if not matches({q},c.name.." "..c.v.." "..c.cat.." "..c.repair.." "..c.group) then return "Search" end
+    end
+end
+local function yn(x) return x and "yes" or "no" end
+function ready(r,c)
+    if r.cond<gar_mcm.get("combat") then return false end
+    if c.group=="Weapons" or c.group=="Armor" or c.group=="Helmets" then
+        local min=gar_mcm.get("part")
+        return min==0 or (r.pmin and r.pmin>=min) or false
+    end
+    return true
+end
+function copy(f,r,c)
+    if f.min and r.cond<f.min then return "Below minimum" end
+    if f.max and r.cond>f.max then return "Above maximum" end
+    if f.part and f.part>0 and (not r.pmin or r.pmin<f.part) then return "Parts low or unknown" end
+    if f.where and not matches(f.where,gar_database.location_terms(r)) then return "Location" end
+    if not matches(f.eq,yn(r.eq),true) then return "Equipped" end
+    if not matches(f.used,yn(r.hits>0),true) then return "Usage" end
+    if not matches(f.picked,yn(gar_database.data().picked[r.v]),true) then return "Previously selected" end
+    if f.ammo and not matches(f.ammo,yn(gar_database.ammo(c)>0),true) then return "Reserve ammo" end
+    if not matches(f.att,yn(r.att~="").." "..r.att) then return "Attachments" end
+    if not matches(f.up,yn(r.up~="").." "..r.up) then return "Upgrades" end
+end
+function status(f,c,rows)
+    if not f.state then return true end
+    local n=#rows
+    local known=gar_database.data().seen[c.v]
+    if n==0 and (matches(f.state,"missing",true) or (known and matches(f.state,"previous",true))) then return true end
+    if n>1 and matches(f.state,"duplicates",true) then return true end
+    for _,r in ipairs(rows) do
+        if matches(f.state,r.verified and "owned" or "old",true) then return true end
+        if r.verified and matches(f.state,ready(r,c) and "ready" or "repair",true) then return true end
+    end
+    return false
+end
+function requires_copy(f)
+    return f.min or f.max or f.part or f.where or f.eq or f.used or f.picked or f.ammo or f.up or f.att
+end

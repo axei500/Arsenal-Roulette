@@ -1,0 +1,62 @@
+local seen={}
+-- One Manager or Journey window can draw at a time. Never keep game objects,
+-- save data or search text here. Only milestones write to the X-Ray log.
+local serial,spin=0,nil
+local function report(message)
+    if not spin then return end
+    local detail=spin.index and (" index="..spin.index.." section="..tostring(spin.section or "-")) or ""
+    -- The in-game formatter only substitutes %s. Other tokens shift later fields.
+    printf("[GAR] spin=%s phase=%s%s %s",tostring(spin.id),spin.phase,detail,message or "")
+end
+function begin_spin(s)
+    serial=serial+1
+    spin={id=serial,phase="queued"}
+    report("0.1.0-beta.1 "..(s.u and "Journey" or "Manager").." slot="..tostring(s.u and s.tab or s.slot)
+        .." mode="..tostring(s.mode).." style="..gar_mcm.get("style").." sounds="..tostring(gar_mcm.get("sounds")))
+end
+function spin_phase(name,index,entry)
+    if not spin or spin.fatal then return end
+    spin.phase,spin.index,spin.section=name,index,entry and (entry.sec or entry.faction)
+end
+function milestone(name,message)
+    if not spin or spin.fatal then return end
+    spin_phase(name)
+    report(message)
+end
+function finish_spin(reason)
+    if spin and not spin.fatal then report(reason) end
+    spin=nil
+end
+function spin_failed() return spin and spin.fatal end
+function native_error(offender)
+    if not spin or spin.fatal then return end
+    spin.fatal=true
+    report("engine warning "..tostring(offender and offender~="" and offender or "unknown"):sub(1,240))
+    -- Some engine builds supply only a C frame. Capture the Lua callers
+    -- while the engine is still dispatching its normal error notification.
+    if type(debug)=="table" and type(debug.traceback)=="function" then
+        local ok,trace=pcall(debug.traceback,"",2)
+        if ok and type(trace)=="string" then
+            for line in trace:sub(1,1600):gmatch("[^\r\n]+") do printf("[GAR] %s",line) end
+        end
+    end
+end
+function log(s)
+    if gar_mcm.get("debug") then printf("[GAR] %s",tostring(s)) end
+end
+function guard(tag,fn,...)
+    local ok,result=pcall(fn,...)
+    if ok then return result end
+    local msg=tostring(result)
+    if seen[tag]~=msg then
+        report("Lua error in "..tag)
+        printf("! [GAR] %s | %s",tag,msg) seen[tag]=msg
+    end
+end
+function export()
+    local d=gar_database.data()
+    printf("[GAR] Arsenal statistics, equipment and draw history")
+    for k,v in pairs(d.stats) do printf("[GAR] %s = %s",k,tostring(v)) end
+    for _,r in pairs(d.items) do printf("[GAR] #%s %s %s %s",r.uid,r.v,r.cond.."%",gar_database.where(r)) end
+    for _,e in ipairs(d.history) do printf("[GAR] %s %s",e.status,e.text) end
+end

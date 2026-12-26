@@ -1,0 +1,111 @@
+-- Object-bound PDA spots are deliberately non-serialized. Keep only scalar
+-- state in this adapter. Never guess a target ID from cached coordinates.
+local D=gar_database
+local kinds={"gar_stash_active","gar_stash_excluded","gar_stash_empty"}
+local anchors,hints,retired,focusRequest={},{},{},nil
+local function opt(k) return gar_mcm.get(k) end
+function reset()
+    -- Do not call the map during load_state. Some quickloads keep the old
+    -- manager alive until the first actor update.
+    for id in pairs(hints) do retired[id]=true end
+    anchors,hints,focusRequest={},{},nil
+end
+function anchor(key,valid) anchors[key]=valid or nil end
+function existing_name(id)
+    if not level.map_get_object_spots_by_id then return end
+    for _,spot in pairs(level.map_get_object_spots_by_id(id) or {}) do
+        if spot.spot_type=="treasure_player" then return D.clean_name(spot.text) end
+    end
+end
+local function api()
+    return level and level.present and level.present() and level.map_has_object_spot
+        and level.map_remove_object_spot and level.map_add_object_spot
+        and modxml_map_spots_gar and modxml_map_spots_gar.ready
+end
+local function has(id,kind)
+    local result=level.map_has_object_spot(id,kind)
+    return result==true or (type(result)=="number" and result>0)
+end
+local function clear(id,keep)
+    for _,kind in ipairs(kinds) do
+        if kind~=keep and has(id,kind) then level.map_remove_object_spot(id,kind) end
+    end
+end
+function remove(b)
+    anchors["b"..b.id],hints[b.id]=nil,nil
+    if api() then clear(b.id) end
+end
+local function desired(b)
+    if not opt("enabled") or not opt("markers") or b.missing or not anchors["b"..b.id] then return end
+    if not b.included and not opt("excluded") then return end
+    local empty=b.summary and not b.summary.partial and D.total(b)==0
+    if empty and not opt("empty") then return end
+    return empty and kinds[3] or (b.included and kinds[1] or kinds[2])
+end
+local function tooltip(b)
+    local lines={"Arsenal Stash   /   "..b.name,D.region(b).."   /   "..(b.included and "Included" or "Excluded")}
+    local s=b.summary
+    if not b.online then lines[#lines+1]=s and "Cached - last known" or "Contents unknown" end
+    if opt("contents") and s then
+        lines[#lines+1]=string.format("Weapons %d   Armor %d   Other %d%s",s.weapons,s.armor,s.other,s.partial and " (partial)" or "")
+    end
+    return table.concat(lines,"\\n")
+end
+function refresh(b)
+    if not api() then return end
+    local kind=desired(b)
+    local id=b.id
+    clear(id,kind)
+    if not kind then hints[id]=nil return end
+    local hint=tooltip(b)
+    if not has(id,kind) then
+        level.map_add_object_spot(id,kind,hint)
+    elseif hints[id]~=hint then
+        if level.map_change_spot_hint then level.map_change_spot_hint(id,kind,hint)
+        else
+            level.map_remove_object_spot(id,kind)
+            level.map_add_object_spot(id,kind,hint)
+        end
+    end
+    hints[id]=hint
+end
+function sync()
+    if not api() then return end
+    for id in pairs(retired) do
+        if not D.data().boxes["b"..id] then gar_debug.guard("retire marker",clear,id) end
+    end
+    retired={}
+    for key,b in pairs(D.data().boxes) do gar_debug.guard("map "..key,refresh,b) end
+end
+function check_focus(key)
+    local b=D.data().boxes[key]
+    if not b or b.missing or not b.map or not b.x or not b.z then return "No confirmed location. Visit the stash to verify it." end
+    if not (db and db.actor and item_device and item_device.is_pda_charged and item_device.is_pda_charged(true)) then
+        return "Equip a charged personal PDA first."
+    end
+    if not (ActorMenu and ActorMenu.get_pda_menu and ActorMenu.get_pda_menu()) then return "PDA unavailable" end
+end
+function update(t)
+    local request=focusRequest
+    if not request or t<request.after then return end
+    local b=D.data().boxes[request.key]
+    local menu=ActorMenu.get_pda_menu()
+    if t>request.expires or not b or b.missing or not menu then focusRequest=nil return end
+    if not menu:IsShown() then request.after=t+100 return end
+    focusRequest=nil
+    if level.map_pan_to then level.map_pan_to(b.map,b.x,b.z,true)
+    elseif level.map_pan_to_level then level.map_pan_to_level(b.map,true)
+    else actor_menu.set_msg(1,b.name.." / "..D.region(b),4) end
+end
+function focus(key)
+    if check_focus(key) then return end
+    local menu=ActorMenu.get_pda_menu()
+    local spatial=get_console_cmd(1,"g_3d_pda")
+    if not menu:IsShown() then
+        if spatial then db.actor:activate_slot(8) else menu:ShowDialog(true) end
+    end
+    menu:SetActiveSubdialog("eptTasks")
+    local t=time_global()
+    focusRequest={key=key,after=t,expires=t+6000}
+    update(t)
+end

@@ -1,0 +1,176 @@
+-- MCM reads this script before a world exists. Do not query MCM while it is gathering pages.
+local pages
+local function tr(k) return game.translate_string("gar_"..k) end
+local function has_save()
+    return level and level.present() and db and db.actor and not gar_database.frozen()
+end
+local function feedback(host,text)
+    if not host.gar_notice then
+        host.gar_notice=CUIMessageBoxEx()
+        host.gar_notice:InitMessageBox("message_box_ok")
+        host:Register(host.gar_notice,"gar_notice")
+    end
+    host.gar_notice:SetText(text)
+    host.gar_notice:ShowDialog(true)
+end
+local function run(host,action)
+    local result=gar_debug.guard("MCM maintenance",action,host)
+    feedback(host,result or tr("maintenance_failed"))
+end
+-- MCM's own message box discards unsaved edits on Yes. Keep our callbacks
+-- on a separate dialog, scoped to this MCM instance and this request.
+local function confirm(host,text,action)
+    if not host.gar_prompt then
+        host.gar_prompt=CUIMessageBoxEx()
+        host.gar_prompt:InitMessageBox("message_box_yes_no")
+        host:Register(host.gar_prompt,"gar_prompt")
+        host:AddCallback("gar_prompt",ui_events.MESSAGE_BOX_YES_CLICKED,function()
+            local pending=host.gar_pending
+            host.gar_pending=nil
+            if pending then run(host,pending) end
+        end,host)
+        host:AddCallback("gar_prompt",ui_events.MESSAGE_BOX_NO_CLICKED,function()
+            host.gar_pending=nil
+        end,host)
+    end
+    host.gar_pending=action
+    host.gar_prompt:SetText(text)
+    host.gar_prompt:ShowDialog(true)
+end
+local function rebuild(host)
+    run(host,function()
+        if not has_save() then return tr("save_required") end
+        gar_catalogue.build(true)
+        gar_database.reindex()
+        return tr("catalogue_rebuilt")
+    end)
+end
+local function reset_statistics(host)
+    if not has_save() then return feedback(host,tr("save_required")) end
+    local current=gar_database.data()
+    confirm(host,tr("confirm_statistics"),function()
+        if not has_save() or gar_database.data()~=current then return tr("save_required") end
+        gar_database.reset_stats()
+        return tr("statistics_reset")
+    end)
+end
+local function reset_settings(host)
+    confirm(host,tr("confirm_settings"),function(menu)
+        -- Stage only our saved options. MCM owns Apply, Discard, key conflict
+        -- tracking and the normal on_option_change notification.
+        for _,group in ipairs(pages) do
+            for _,v in ipairs(group.gr) do
+                if v.def~=nil then menu:CacheValue("gar/"..group.id,v.id,v.def,v) end
+            end
+        end
+        if menu.last_curr_tree and menu.last_path then
+            menu:Reset_opt(menu.last_curr_tree,menu.last_path)
+        end
+        return tr("settings_staged")
+    end)
+end
+pages={
+    {id="gar_general",sh=true,gr={
+        {id="enabled",type="check",val=1,def=true},
+        {id="tracking",type="check",val=1,def=true},
+        {id="key",type="key_bind",val=2,def=DIK_keys.DIK_F8},
+        {id="inventory_button",type="check",val=1,def=true},
+        {id="debug",type="check",val=1,def=false},
+    }},
+    {id="gar_ownership",sh=true,gr={
+        {id="stashes",type="check",val=1,def=true},
+        {id="history",type="check",val=1,def=true},
+        {id="usage",type="check",val=1,def=true},
+        {id="stats",type="check",val=1,def=true},
+        {id="interval",type="track",val=2,def=90,min=15,max=300,step=15},
+    }},
+    {id="gar_stashes",sh=true,gr={
+        {id="markers",type="check",val=1,def=true},
+        {id="contents",type="check",val=1,def=true},
+        {id="excluded",type="check",val=1,def=true},
+        {id="empty",type="check",val=1,def=true},
+        {id="notifications",type="check",val=1,def=true},
+    }},
+    {id="gar_loot",sh=true,gr={
+        {id="tips",type="check",val=1,def=true},
+        {id="badge",type="check",val=1,def=true},
+        {id="quantity",type="check",val=1,def=true},
+        {id="best",type="check",val=1,def=true},
+        {id="locations",type="check",val=1,def=true},
+        {id="families",type="check",val=1,def=true},
+        {id="compare",type="check",val=1,def=true},
+        {id="palette",type="list",val=0,def="Standard",content={{"Standard","gar_palette0"},{"High contrast","gar_palette1"},{"Monochrome","gar_palette2"}}},
+        {id="newrgb",type="input",val=0,def="116,206,125"},
+        {id="ownedrgb",type="input",val=0,def="103,173,237"},
+        {id="betterrgb",type="input",val=0,def="246,214,99"},
+        {id="familyrgb",type="input",val=0,def="233,143,69"},
+        {id="uncertainrgb",type="input",val=0,def="174,174,174"},
+    }},
+    {id="gar_randomizer",sh=true,gr={
+        {id="mode",type="list",val=0,def="Equal variant",content={{"Equal variant","gar_mode0"},{"Equal item","gar_mode1"},{"Forgotten Arsenal","gar_mode2"},{"Repair Challenge","gar_mode3"},{"Combat Ready","gar_mode4"},{"Ironman","gar_mode5"},{"Daily","gar_mode6"},{"Expedition","gar_mode7"}}},
+        {id="copies",type="list",val=0,def="Best condition",content={{"Best condition","gar_copies0"},{"Random","gar_copies1"},{"Choose","gar_copies2"}}},
+        {id="rerolls",type="check",val=1,def=true},
+        {id="limit",type="track",val=2,def=0,min=0,max=20,step=1},
+        {id="minimum",type="track",val=2,def=0,min=0,max=100,step=5},
+        {id="combat",type="track",val=2,def=80,min=0,max=100,step=5},
+        {id="part",type="track",val=2,def=60,min=0,max=100,step=5},
+        {id="exclude_eq",type="check",val=1,def=false},
+        {id="include_boxes",type="check",val=1,def=true},
+        {id="style",type="list",val=0,def="Wheel",content={{"Wheel","gar_style0"},{"Reel","gar_style1"},{"Direct","gar_style2"}}},
+        {id="seconds",type="track",val=2,def=4,min=1,max=10,step=1},
+        {id="sounds",type="check",val=1,def=true},
+        {id="reduced",type="check",val=1,def=false},
+    }},
+    {id="gar_journey",sh=true,gr={
+        {id="journey",type="check",val=1,def=true},
+        {id="factions",type="check",val=1,def=true},
+        {id="guns",type="check",val=1,def=true},
+        {id="armor",type="check",val=1,def=true},
+        {id="helmet",type="check",val=1,def=true},
+        {id="backpack",type="check",val=1,def=false},
+        {id="melee",type="check",val=1,def=false},
+        {id="supplies",type="check",val=1,def=false},
+        {id="manual",type="check",val=1,def=true},
+        {id="again",type="check",val=1,def=true},
+        {id="omit",type="input",val=0,def="-"},
+    }},
+    {id="gar_advanced",sh=true,gr={
+        {id="rows",type="track",val=2,def=3,min=1,max=6,step=1},
+        {id="trace",type="check",val=1,def=false},
+        {id="note",type="desc",text="gar_advanced_info",clr={255,190,192,156}},
+        {id="rebuild",type="button",functor_ui={rebuild},precondition={has_save}},
+        {id="reset_statistics",type="button",functor_ui={reset_statistics},precondition={has_save}},
+        {id="reset_settings",type="button",functor_ui={reset_settings}},
+    }},
+}
+local defs,cache={},{}
+for _,g in ipairs(pages) do
+    for _,v in ipairs(g.gr) do
+        if v.def~=nil then defs[v.id]={path="gar/"..g.id.."/"..v.id,option=v} end
+    end
+end
+function on_mcm_load() return {id="gar",gr=pages} end
+function invalidate() cache={} end
+function get(k)
+    if cache[k]~=nil then return cache[k] end
+    local entry=assert(defs[k],k)
+    local opt=entry.option
+    local val
+    if ui_mcm and ui_mcm.get then
+        local ok,result=pcall(ui_mcm.get,entry.path)
+        if ok then val=result end
+    end
+    if type(val)~=type(opt.def) then val=opt.def end
+    if opt.content then
+        local canonical=opt.def
+        for _,entry in ipairs(opt.content) do
+            if val:gsub("%s","")==entry[1]:gsub("%s","") then canonical=entry[1] break end
+        end
+        val=canonical
+    end
+    if opt.min then val=math.min(opt.max,math.max(opt.min,val)) end
+    cache[k]=val
+    return val
+end
+-- MCM scripts are loaded in the main menu, before the first New Game dialog.
+if ui_mm_faction_select and ui_mm_faction_select.UINewGame then gar_new_game.install() end

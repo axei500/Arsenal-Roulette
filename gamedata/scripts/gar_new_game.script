@@ -1,0 +1,176 @@
+-- Only live creator cells may authorize a purchase. No ALife, actor or level calls.
+local installed=false
+local journey
+function take_journey()
+    local s=journey
+    journey=nil
+    return s
+end
+function install()
+    if installed then return end
+    local klass=ui_mm_faction_select.UINewGame
+    local base=klass.Main_CallBacks
+    if not base then return end
+    installed=true
+    -- The creator binds this method in Main_CallBacks. Only its own Start
+    -- button can launch a game. Snapshot any final manual edits at that point.
+    local start=klass.OnStartGame
+    if start then
+        klass.OnStartGame=function(self,...)
+            journey=nil
+            if self.gar_used_journey and self.access and self.character_name:GetText()~="" then
+                journey=gar_debug.guard("Journey history",starting_loadout,self)
+            end
+            return start(self,...)
+        end
+    end
+    klass.Main_CallBacks=function(self,...)
+        gar_mcm.invalidate()
+        self.gar_used_journey=nil
+        base(self,...)
+        local xml=CScriptXmlInit()
+        xml:ParseFile("gar_manager.xml")
+        self.gar_entry=xml:Init3tButton("journey",self)
+        self:Register(self.gar_entry,"gar_journey")
+        self:AddCallback("gar_journey",ui_events.BUTTON_CLICKED,function()
+            if self.access and gar_mcm.get("enabled") and gar_mcm.get("journey") then
+                gar_debug.guard("Journey",gar_ui.open,self)
+            end
+        end,self)
+        self.gar_entry:Show(gar_mcm.get("enabled") and gar_mcm.get("journey"))
+    end
+    local upd=klass.Update
+    klass.Update=function(self,...)
+        if self.gar_entry then
+            local visible=self.access and gar_mcm.get("enabled") and gar_mcm.get("journey")
+            if self.gar_entry:IsShown()~=visible then self.gar_entry:Show(visible) end
+        end
+        return upd(self,...)
+    end
+end
+function stages()
+    local a={}
+    local function add(s) a[#a+1]=s end
+    if gar_mcm.get("factions") then add("Faction") end
+    if gar_mcm.get("guns") then add("Weapon") end
+    if gar_mcm.get("armor") then add("Armor") end
+    if gar_mcm.get("helmet") then add("Helmet") end
+    if gar_mcm.get("backpack") then add("Backpack") end
+    if gar_mcm.get("melee") then add("Melee") end
+    if gar_mcm.get("supplies") then add("Supplies") end
+    add("Summary")
+    return a
+end
+function defaults(creator)
+    local excluded={}
+    for id in pairs(creator.table_faction) do
+        if gar_catalogue.rule("exclude_factions",id)=="true" then excluded[id]=true end
+    end
+    for id in gar_mcm.get("omit"):gmatch("[^,%s]+") do excluded[id]=true end
+    return excluded
+end
+local function eligible(u,id)
+    return u.table_faction[id] and u.faction_cell[id] and u["OnFaction_"..id]
+end
+function faction_rows(u)
+    local out={}
+    for id in pairs(u.table_faction) do
+        if eligible(u,id) then
+            out[#out+1]={key=id,name=game.translate_string("st_faction_"..id),desc=game.translate_string("st_faction_"..id.."_desc"),faction=id}
+        end
+    end
+    table.sort(out,function(a,b) return a.name<b.name end)
+    return out
+end
+local function item(u,idx,ci)
+    if not (ci and ci:IsShown() and ci.section and ini_sys:section_exist(ci.section)) then return end
+    local s=ci.section
+    local c=gar_catalogue.get(s)
+    local cat=ini_sys:r_string_ex(s,"kind") or "Supplies"
+    c=c or {name=gar_catalogue.label(s),sec=s,v=s,family=s,group="Supplies",cat=cat,caliber="-",ammo="",repair="-",raw="-"}
+    return {key=s,sec=s,name=c.name,c=c,cost=tonumber(ci.flags and ci.flags.value) or 0,
+        idx=idx,qty=1+ci:CountChilds(),f=u.selected_faction,e=u.selected_economy}
+end
+function summary(u)
+    local all={}
+    for i,ci in pairs(u.CC.inventory.cell) do
+        local e=item(u,i,ci)
+        if e then all[#all+1]=e end
+    end
+    table.sort(all,function(a,b) return a.name<b.name end)
+    return all
+end
+local function allowed(stage,c)
+    if stage=="Supplies" then return c.group=="Supplies" end
+    -- One entry per visible shop choice across both starting firearm slots.
+    if stage=="Weapon" then return c.group=="Weapons" end
+    return gar_catalogue.fits(c,stage)
+end
+function offers(u,stage,f)
+    if stage=="Faction" then return faction_rows(u),0 end
+    if stage=="Summary" then return summary(u),0 end
+    local out,expensive={},0
+    local helmet,hasHelmet=true,false
+    for _,e in ipairs(summary(u)) do
+        if e.c.group=="Armor" and ini_sys:r_bool_ex(e.sec,"helmet_avaliable") == false then helmet=false end
+        if e.c.group=="Helmets" then hasHelmet=true end
+    end
+    if stage=="Helmet" and not helmet then return {},0 end
+    for i,ci in pairs(u.CC.loadout.cell) do
+        local e=item(u,i,ci)
+        if e and e.cost>0 and allowed(stage,e.c) and not gar_filters.metadata(f,e.c)
+            and not (stage=="Armor" and hasHelmet and ini_sys:r_bool_ex(e.sec,"helmet_avaliable")==false) then
+            if e.cost>u.points_left or (f.cost and e.cost>f.cost) then expensive=expensive+1
+            else out[#out+1]=e end
+        end
+    end
+    table.sort(out,function(a,b) if a.cost==b.cost then return a.name<b.name end return a.cost<b.cost end)
+    return out,expensive
+end
+function apply(u,stage,e,f,banned,added)
+    if not (u.access and e and not banned[e.key]) then return false end
+    if stage=="Faction" then
+        if not eligible(u,e.key) then return false end
+        if u.selected_faction~=e.key then
+            u:OnFactionSelect(e.key)
+            for k in pairs(added) do added[k]=nil end
+        end
+        return u.selected_faction==e.key
+    end
+    if not e.sec or u.selected_faction~=e.f or u.selected_economy~=e.e or stage=="Summary" then return false end
+    for _,fresh in ipairs(offers(u,stage,f)) do
+        if fresh.sec==e.sec and fresh.cost==e.cost then
+            local left=u.points_left
+            u:On_CC_Mouse1("loadout",fresh.idx)
+            if u.points_left~=left-e.cost then return false end
+            added[#added+1]={stage=stage,sec=e.sec,cost=e.cost}
+            return true
+        end
+    end
+    return false
+end
+-- Refund just our own choices via the normal creator control.
+function refund(u,which,added)
+    if not u.access then return false end
+    for i=#added,1,-1 do
+        local a=added[i]
+        if which=="All" or a.stage==which then
+            local removed=false
+            for _,e in ipairs(summary(u)) do
+                if e.sec==a.sec and e.cost==a.cost and e.cost>0 then
+                    local left=u.points_left
+                    u:On_CC_Mouse1("inventory",e.idx)
+                    if u.points_left==left+e.cost then table.remove(added,i) removed=true end
+                    break
+                end
+            end
+            if not removed then return false end
+        end
+    end
+    return true
+end
+function starting_loadout(u)
+    local text={u.selected_faction,tostring(u.selected_economy)}
+    for _,e in ipairs(summary(u)) do text[#text+1]=e.sec.." x"..e.qty end
+    return table.concat(text,", ")
+end

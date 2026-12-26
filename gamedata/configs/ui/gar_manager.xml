@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<w>
+    <ownership_badge x="1" y="0" width="16" height="18">
+        <text font="letterica16" align="c" vert_align="c"/>
+    </ownership_badge>
+    <journey x="408" y="4" width="208" height="29" stretch="1">
+        <text font="letterica18" align="c" vert_align="c">gar_journey</text>
+        <texture>ui_button_ordinary</texture>
+    </journey>
+    <shell x="0" y="0" width="1024" height="768" stretch="1">
+        <texture>ui\gar\shell</texture>
+    </shell>
+    <!-- X-Ray creates each button background at its initial XML size. -->
+    <button x="0" y="0" width="132" height="34" stretch="1">
+        <text font="letterica16" align="c" vert_align="c"/>
+        <texture>ui_button_ordinary</texture>
+    </button>
+    <tab_button x="0" y="0" width="104" height="33" stretch="1">
+        <text font="letterica16" align="c" vert_align="c"/>
+        <texture>ui_button_ordinary</texture>
+    </tab_button>
+    <close_button x="0" y="0" width="111" height="30" stretch="1">
+        <text font="letterica16" align="c" vert_align="c"/>
+        <texture>ui_button_ordinary</texture>
+    </close_button>
+    <apply_button x="0" y="0" width="90" height="32" stretch="1">
+        <text font="letterica16" align="c" vert_align="c"/>
+        <texture>ui_button_ordinary</texture>
+    </apply_button>
+    <clear_button x="0" y="0" width="84" height="32" stretch="1">
+        <text font="letterica16" align="c" vert_align="c"/>
+        <texture>ui_button_ordinary</texture>
+    </clear_button>
+    <help_button x="0" y="0" width="84" height="32" stretch="1">
+        <text font="letterica16" align="c" vert_align="c"/>
+        <texture>ui_button_ordinary</texture>
+    </help_button>
+    <filter_button x="0" y="0" width="120" height="32" stretch="1">
+        <text font="letterica16" align="c" vert_align="c"/>
+        <texture>ui_button_ordinary</texture>
+    </filter_button>
+    <detail_button x="0" y="0" width="106" height="31" stretch="1">
+        <text font="letterica16" align="c" vert_align="c"/>
+        <texture>ui_button_ordinary</texture>
+    </detail_button>
+    <page_button x="0" y="0" width="94" height="31" stretch="1">
+        <text font="letterica16" align="c" vert_align="c"/>
+        <texture>ui_button_ordinary</texture>
+    </page_button>
+    <rename x="0" y="0" width="94" height="29" stretch="1">
+        <text font="letterica16" align="c" vert_align="c"/>
+        <texture>ui_button_ordinary</texture>
+    </rename>
+    <toggle x="0" y="0" width="140" height="29" stretch="1">
+        <text font="letterica16" align="c" vert_align="c"/>
+        <texture>ui_button_ordinary</texture>
+    </toggle>
+    <remove x="0" y="0" width="108" height="29" stretch="1">
+        <text font="letterica16" align="c" vert_align="c"/>
+        <texture>ui_button_ordinary</texture>
+    </remove>
+    <cancel x="0" y="0" width="96" height="29" stretch="1">
+        <text font="letterica16" align="c" vert_align="c"/>
+        <texture>ui_button_ordinary</texture>
+    </cancel>
+    <arsenal x="10" y="736" width="140" height="24" stretch="1">
+        <text font="letterica16" align="c" vert_align="c">gar_title</text>
+        <texture>ui_button_ordinary</texture>
+    </arsenal>
+    <register x="16" y="76" width="184" height="29" stretch="1">
+        <text font="letterica16" align="c" vert_align="c"/>
+        <texture>ui_button_ordinary</texture>
+    </register>
+    <slot_list x="316" y="43" width="142" height="20" list_length="8" always_show_scroll="0">
+        <list_font font="letterica16" r="217" g="219" b="204"/>
+        <text_color>
+            <e r="238" g="207" b="145"/>
+            <d r="157" g="163" b="148"/>
+        </text_color>
+    </slot_list>
+    <mode_list x="471" y="43" width="202" height="20" list_length="8" always_show_scroll="0">
+        <list_font font="letterica16" r="217" g="219" b="204"/>
+        <text_color>
+            <e r="238" g="207" b="145"/>
+            <d r="157" g="163" b="148"/>
+        </text_color>
+    </mode_list>
+    <copy_list x="686" y="43" width="165" height="20" list_length="3" always_show_scroll="0">
+        <list_font font="letterica16" r="217" g="219" b="204"/>
+        <text_color>
+            <e r="238" g="207" b="145"/>
+            <d r="157" g="163" b="148"/>
+        </text_color>
+    </copy_list>
+    <target x="0" y="0" width="484" height="42" stretch="1">
+        <text font="letterica16" align="l" vert_align="c"/>
+    </target>
+    <input x="45" y="125" width="534" height="28" stretch="1">
+        <text x="6" y="2" font="letterica16" align="l" vert_align="c"/>
+    </input>
+    <label x="0" y="0" width="300" height="20">
+        <text font="letterica16" align="l" vert_align="c" r="209" g="210" b="192"/>
+    </label>
+    <center x="0" y="0" width="100" height="20">
+        <text font="letterica16" align="c" vert_align="c" r="209" g="210" b="192"/>
+    </center>
+    <title x="0" y="0" width="400" height="34">
+        <text font="letterica25" align="l" vert_align="c" r="226" g="185" b="107"/>
+    </title>
+    <image x="0" y="0" width="50" height="50" stretch="1"/>
+    <mount x="0" y="0" width="416" height="162" stretch="1"><texture>ui\gar\mount</texture></mount>
+    <dial x="0" y="0" width="460" height="460" stretch="1"><texture>ui\gar\dial</texture></dial>
+    <socket x="0" y="0" width="108" height="108" stretch="1"><texture>ui\gar\socket</texture></socket>
+    <disc x="0" y="0" width="16" height="16" stretch="1"><texture>ui\gar\disc</texture></disc>
+    <candidate x="0" y="0" width="320" height="32">
+        <text font="letterica18" align="l" vert_align="c" r="225" g="227" b="211"/>
+    </candidate>
+    <reel x="36" y="165" width="952" height="478" stretch="1"><texture>ui\gar\reel</texture></reel>
+    <tick x="0" y="0" width="8" height="8" stretch="1"><texture>ui\gar\tick</texture></tick>
+    <pointer x="498" y="244" width="28" height="22" stretch="1"><texture>ui\gar\pointer</texture></pointer>
+    <winner x="0" y="0" width="880" height="44">
+        <text font="letterica25" align="c" vert_align="c"/>
+    </winner>
+</w>

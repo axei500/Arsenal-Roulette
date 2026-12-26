@@ -1,0 +1,179 @@
+local D,C,F,L=gar_database,gar_catalogue,gar_filters,gar_labels
+local function changed(a,b,sort)
+    if sort=="Condition" then return a.cond,b.cond
+    elseif sort=="Category" then return a.c.cat,b.c.cat
+    elseif sort=="Acquired" then return a.at,b.at
+    elseif sort=="Quantity" then return a.qty,b.qty
+    elseif sort=="Usage" then return a.hits,b.hits end
+end
+function list(group,filter,sort)
+    local result,cat={},{}
+    if group=="Collection" then for v,c in pairs(C.build()) do cat[v]=c end end
+    for _,r in pairs(D.data().items) do
+        if #D.copies(r.v)>0 then cat[r.v]=C.get(r.v) end
+    end
+    for v,c in pairs(cat) do
+        local copies=D.copies(v)
+        if (group=="Collection" or group==c.group or (group=="Weapons" and c.group=="Melee"))
+            and not F.metadata(filter,c) and F.status(filter,c,copies) then
+            local row={name=c.name,sec=v,c=c,qty=#copies,cond=-1,at="",hits=D.data().usage[v] or 0,key=v}
+            for _,r in ipairs(copies) do
+                if not F.copy(filter,r,c) then
+                    if r.cond>row.cond then row.cond=r.cond row.r=r end
+                    if tostring(r.at)>row.at then row.at=tostring(r.at) end
+                end
+            end
+            if row.r or (#copies==0 and not F.requires_copy(filter)) then
+                row.info=row.r and ("x"..#copies.."   "..row.cond.."%   "..D.where(row.r)) or (D.data().seen[v] and "Previously owned" or "Missing")
+                result[#result+1]=row
+            end
+        end
+    end
+    table.sort(result,function(a,b)
+        local x,y=changed(a,b,sort)
+        if x~=y then if sort=="Category" then return x<y end return x>y end
+        if a.name==b.name then return a.key<b.key end
+        return a.name<b.name
+    end)
+    return result
+end
+function metrics(by)
+    local out,all={}, {n=0,distinct=0,ready=0,old=0,stored=0,weapons=0,armor=0,total=0,owned=0,ever=0,gunKinds=0,armorKinds=0}
+    local seen={}
+    for _ in pairs(D.data().boxes) do all.stored=all.stored+1 end
+    for _,r in pairs(D.data().items) do
+        local c=C.get(r.sec)
+        if c and #D.copies(r.v)>0 then
+            if r.verified then
+                all.n=all.n+1
+                if c.group=="Weapons" then all.weapons=all.weapons+1 end
+                if c.group=="Armor" then all.armor=all.armor+1 end
+                if not seen[r.v] then
+                    seen[r.v]=true all.distinct=all.distinct+1
+                    if c.group=="Weapons" then all.gunKinds=all.gunKinds+1 end
+                    if c.group=="Armor" then all.armorKinds=all.armorKinds+1 end
+                end
+                if F.ready(r,c) then all.ready=all.ready+1 end
+            else all.old=all.old+1 end
+        end
+    end
+    for v,c in pairs(C.build()) do
+        local key=c[by] or "-"
+        local t=out[key]
+        if not t then
+            local name=key
+            if by=="cat" then name=L.category(key)
+            elseif by=="family" then name=L.item(key)
+            elseif by=="repair" then name=L.kit(c) or "No repair kit"
+            elseif by=="caliber" then name=key=="-" and "No caliber" or L.caliber(key) end
+            t={name=name,count=0,n=0,ever=0}
+        end
+        out[key]=t
+        t.n=t.n+1 all.total=all.total+1
+        if seen[v] then t.count=t.count+1 all.owned=all.owned+1 end
+        if D.data().seen[v] then t.ever=t.ever+1 all.ever=all.ever+1 end
+    end
+    local rows={}
+    for _,r in pairs(out) do
+        r.info=string.format("%d/%d  (%d%%)    Ever %d",r.count,r.n,math.floor(100*r.count/r.n),r.ever)
+        rows[#rows+1]=r
+    end
+    table.sort(rows,function(a,b) return a.name<b.name end)
+    return rows,all
+end
+function stats()
+    local d,rows=D.data(),{}
+    local function add(name,n,detail) rows[#rows+1]={name=name,info=tostring(n),detail=detail} end
+    for _,key in ipairs({"acquired","discovered","spins","rerolls","accepted","sold","dismantled"}) do add(L.field(key),d.stats[key] or 0) end
+    local most,least,top
+    for v in pairs(d.seen) do
+        local c=C.get(v)
+        if c and c.group=="Weapons" then
+            local n=d.usage[v] or 0
+            if not most or n>most.n then most={n=n,v=c.name} end
+            if not least or n<least.n then least={n=n,v=c.name} end
+        end
+    end
+    for v,n in pairs(d.picked) do if not top or n>top.n then top={n=n,v=v} end end
+    if most then add("Most firing events",most.v.." / "..most.n) add("Fewest firing events",least.v.." / "..least.n) end
+    if top then add("Most selected",L.item(top.v).." / "..top.n) end
+    if d.expedition then add("Current expedition","Retrieval list",L.expedition(d.expedition)) end
+    if d.journey then add("Starting loadout","Journey",L.loadout(d.journey)) end
+    for i=#d.history,1,-1 do
+        local e=d.history[i]
+        local text=L.history(e.text)
+        add(L.field(e.status),text,text)
+    end
+    return rows
+end
+function details(r)
+    local c=C.get(r.sec)
+    local gun=c.group=="Weapons"
+    local status="Condition   "..r.cond.."%"
+    if gun or c.group=="Armor" or c.group=="Helmets" then
+        status=status.."    Weakest part   "..(r.pmin and r.pmin.."%" or "Unknown")
+    end
+    local lines={"Location   "..D.where(r),status,"Copy #"..r.uid.."    Acquired   "..tostring(r.at)}
+    if gun then
+        lines[#lines+1]="Reserve ammo   "..D.ammo(c).." rounds"
+        lines[#lines+1]="Firing events   "..r.hits..(r.used and ("    Last   "..r.used) or "")
+        lines[#lines+1]="Attachments   "..L.equipment_list(r.att)
+    end
+    if gun or c.group=="Armor" or c.group=="Helmets" then
+        lines[#lines+1]="Upgrades   "..L.equipment_list(r.up)
+    end
+    local parts={}
+    for k,n in pairs(r.parts) do parts[#parts+1]=L.item(k).."   "..n.."%" end
+    if #parts>0 then
+        table.sort(parts)
+        table.insert(parts,1,"PART CONDITION")
+    end
+    return lines,parts
+end
+
+function stashes(sort,mode)
+    local eligible,counts=gar_randomizer.eligible_stored(mode)
+    local summary={total=0,active=0,eligible=eligible,rows={}}
+    local contents={}
+    for _,r in pairs(D.data().items) do
+        if r.loc~="pack" then
+            local list=contents[r.loc] or {}
+            local c=C.get(r.sec)
+            list[#list+1]=(c and c.name or L.item(r.sec)).."   "..r.cond.."%"
+            contents[r.loc]=list
+        end
+    end
+    for key,b in pairs(D.data().boxes) do
+        local s,total,region=b.summary,D.total(b),D.region(b)
+        local status=b.missing and "Missing" or (b.online and "Verified" or (s and "Cached" or "Unverified"))
+        local partial=not s or s.partial
+        local qty=s and (total..(partial and "+" or "")) or "?"
+        local info=(b.included and "Included" or "Excluded").."  /  "..status.."  /  "..qty.." items  /  "..region
+        local lines={b.name,region,status.."   /   "..(b.included and "Included" or "Excluded"),
+            "Items   "..qty.."     Eligible   "..(counts[key] or 0)}
+        if s then
+            lines[#lines+1]=string.format("Weapons %d    Armor %d    Other %d",s.weapons,s.armor,s.other)
+        end
+        if b.missing then lines[#lines+1]="Original container unavailable." end
+        if partial then lines[#lines+1]="Visit to verify the complete contents." end
+        if not b.online and s then lines[#lines+1]="Last known only. Excluded from draws." end
+        local list=contents[key] or {}
+        if #list>0 then
+            table.sort(list)
+            lines[#lines+1]=""
+            lines[#lines+1]="TRACKED EQUIPMENT"
+            for _,line in ipairs(list) do lines[#lines+1]=line end
+        end
+        summary.rows[#summary.rows+1]={key=key,name=b.name,info=info,lines=lines,region=region,total=total,included=b.included}
+        summary.total=summary.total+total
+        if partial then summary.partial=true end
+        if b.included then summary.active=summary.active+1 end
+    end
+    table.sort(summary.rows,function(a,b)
+        if sort=="Region" and a.region~=b.region then return a.region<b.region end
+        if sort=="Items" and a.total~=b.total then return a.total>b.total end
+        if a.name:lower()==b.name:lower() then return a.key<b.key end
+        return a.name:lower()<b.name:lower()
+    end)
+    return summary
+end

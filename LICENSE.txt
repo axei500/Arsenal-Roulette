@@ -1,0 +1,20 @@
+Arsenal Roulette v0.1.0-beta.1
+Use and permissions
+
+These permissions apply to copies of this beta publicly released by the
+author. They cover only the original Arsenal Roulette files and only
+rights the author can grant.
+
+You may install, play, back up and modify those files privately for
+noncommercial personal use with GAMMA. Please link to the original
+release. Ask the author before redistributing files, publishing modified
+versions, mirroring the archive or including it in a modpack. No permission
+for commercial use is granted. All other rights are reserved, subject to
+applicable law.
+
+Arsenal Roulette is an independent fan-made derivative of the S.T.A.L.K.E.R.
+games developed and owned by GSC Game World. It is unofficial and has no
+affiliation with GSC Game World. Third-party games, names, trademarks,
+code and assets remain with their respective owners. Their own terms apply.
+
+The beta is supplied as is. Keep backups of your saves and settings.

@@ -1,0 +1,573 @@
+-- Presentation model for both native dialogs. All edits to game state go through the creator.
+local D,C,B,F,R,J=gar_database,gar_catalogue,gar_collection,gar_filters,gar_randomizer,gar_new_game
+local L=gar_labels
+local opt=gar_mcm.get
+local tabs={"Overview","Weapons","Armor","Helmets","Backpacks","Stashes","Collection","Randomizer","Statistics"}
+tab_count=#tabs
+local slots={"Primary","Secondary","Sidearm","Armor","Helmet","Backpack","Melee","Full"}
+local modes={"Equal variant","Equal item","Forgotten Arsenal","Repair Challenge","Combat Ready","Ironman","Daily","Expedition"}
+local policies={"Best condition","Random","Choose"}
+local selectors={Slot=slots,Mode=modes,CopyMode=policies}
+function options(id) return selectors[id] end
+function full_only(s) return not s.u and (s.mode=="Daily" or s.mode=="Expedition") end
+local function nextof(list,current)
+    for i,x in ipairs(list) do if x==current then return list[i%#list+1] end end
+    return list[1]
+end
+local function tr(s) return game.translate_string("gar_"..s) end
+local function append(t,a) for _,v in ipairs(a) do t[#t+1]=v end end
+local function setquery(s,text)
+    s.filter=F.parse(text)
+    if s.tab=="Randomizer" then s.filter.classes=s.classes end
+    s.query=text s.index=1 s.copy=1
+end
+local function day() return gar_tracker.now():sub(1,10) end
+local function nrows(s) return math.max(1,#s.rows) end
+local function slotname(s) return s.tab=="Randomizer" and s.slot or s.tab end
+local function clear(s)
+    if s.log and s.log.status=="offered" then s.log.status="rejected" end
+    s.plan,s.result,s.log,s.reveal,s.accepted,s.pickIndex,s.resultInfo=nil,nil,nil,nil,nil,1,nil
+end
+function close(s)
+    if s.u and (s.tab=="Summary" or #s.added>0) then s.u.gar_used_journey=true end
+    clear(s)
+end
+function new(creator)
+    local s={u=creator,tabs=creator and J.stages() or tabs,sort="Name",group="group",slot="Primary",
+        selected={Primary=true,Secondary=true,Armor=true,Helmet=true,Backpack=true,Melee=true},
+        mode=opt("mode"),copyMode=opt("copies"),excluded={},added={},rolls=0,detailPage=1,info="",index=1,copy=1}
+    if creator then s.excluded=J.defaults(creator) elseif s.mode=="Expedition" or s.mode=="Daily" then s.slot="Full" end
+    s.tab=s.tabs[1]
+    setquery(s,"")
+    refresh(s)
+    return s
+end
+local function help(s)
+    local a={"FILTER GUIDE","Type a name or space-separated terms.","Use a comma for alternatives in one field.","Use underscores for spaces. Example","kind=smg,shotgun kit=A,B min=75",
+        "kit=   kind=   cal=   family=   variant=","group=   cost=   (Journey maximum)"}
+    if not s.u then append(a,{"min=   max=   part=   where=stash,pack","eq=no   ammo=yes   att=yes   up=yes","picked=no   used=yes   where=custom_name","state=owned,old,missing,previous,duplicates","state=ready,repair    [?] last known only"}) end
+    append(a,{"Select a row for details. Arrows navigate.","Enter selects. Escape exits. For long lists,","use Prev detail and Next detail below."})
+    return a
+end
+local function preview(s)
+    local slot=s.slot
+    local f=s.filter
+    if slot~="Full" then return R.pool(slot,f,s.mode,s.excluded) end
+    local p={rows={},groups={},copies=0,variants=0,excluded=0,reasons={}}
+    local visited={}
+    for _,k in ipairs(slots) do
+        if s.selected[k] then
+            local planned
+            if s.selected.Armor then planned=false end
+            local one=R.pool(k,f,s.mode,s.excluded,nil,planned)
+            for _,e in ipairs(one.rows) do
+                if not visited[e.key] then
+                    visited[e.key]=true
+                    p.rows[#p.rows+1]=e p.copies=p.copies+1
+                    if not p.groups[e.c.v] then p.groups[e.c.v]={} p.variants=p.variants+1 end
+                    local copies=p.groups[e.c.v]
+                    copies[#copies+1]=e
+                end
+            end
+        end
+    end
+    for _,r in pairs(D.data().items) do
+        if not visited[r.uid] then p.excluded=p.excluded+1 end
+    end
+    p.reasons["Slot, filter or excluded"]=p.excluded
+    return p
+end
+-- Keep the class list independent of the current slot, search and exclusions.
+-- This allows a class to be restored even when there are no matches.
+local function class_rows(s)
+    local counts,rows={},{}
+    for _,r in pairs(D.data().items) do
+        local c=C.get(r.sec)
+        local k=c and c.gun_class
+        if k then counts[k]=(counts[k] or 0)+1 end
+    end
+    local n=0
+    local function add(k)
+        local on=not s.classes or s.classes[k]
+        if on then n=n+1 end
+        rows[#rows+1]={key=k,badge=k,name=L.badge_name(k),
+            info=(on and "[x]   Included" or "[  ]   Excluded").."   /   "..(counts[k] or 0).." tracked"}
+    end
+    for _,k in ipairs({"A","B","C","D"}) do add(k) end
+    if counts["?"] then add("?") end
+    s.rows=rows
+    s.head="Gun classes   /   "..n.." of "..#rows.." included"
+    s.index=math.min(s.index,nrows(s))
+end
+local function choices(s)
+    if s.picker=="classes" then class_rows(s) return end
+    local key=s.picker
+    local items,seen={},{}
+    local function add(name,value)
+        if not value or value=="" or value=="-" then return end
+        local v=value:lower():gsub("%s+","_")
+        if seen[v] then return end
+        seen[v]=true
+        local marked=false
+        if key=="min" or key=="max" or key=="part" or key=="cost" then marked=s.filter[key]==tonumber(v)
+        else for _,p in ipairs(s.filter[key] or {}) do if p:gsub(" ","_")==v then marked=true end end end
+        items[#items+1]={key=v,name=name,info=marked and "[x]   Selected" or "[  ]   Click to include"}
+    end
+    if key=="state" then
+        for _,k in ipairs({"owned","previous","missing","duplicates","ready","repair","old"}) do add(L.value(key,k),k) end
+    elseif key=="where" then
+        add("Carried","pack") add("All personal stashes","stash")
+        for _,b in pairs(D.data().boxes) do add(b.name,b.name) end
+    elseif key=="min" or key=="max" or key=="part" then
+        for i=0,100,5 do add(string.format("%03d%%",i),tostring(i)) end
+    elseif key=="eq" or key=="att" or key=="up" or key=="picked" or key=="ammo" then
+        add("Yes","yes") add("No","no")
+    else
+        local function offer(c)
+            if not c then return end
+            if key=="kit" then add(L.kit(c),c.raw)
+            elseif key=="kind" then add(L.category(c.cat),c.cat)
+            elseif key=="cal" then add(L.caliber(c.caliber),c.caliber)
+            elseif key=="family" then add(L.item(c.family),c.family)
+            elseif key=="variant" then add(c.name,c.v) end
+        end
+        if s.u then
+            for _,e in ipairs(J.offers(s.u,s.tab,F.parse(""))) do
+                if key=="cost" then add(string.format("%04d pts",e.cost),tostring(e.cost)) else offer(e.c) end
+            end
+        elseif s.tab=="Collection" then for _,c in pairs(C.build()) do offer(c) end
+        else
+            for _,r in pairs(D.data().items) do
+                local c=C.get(r.sec)
+                if c and (s.tab=="Randomizer" or s.tab==c.group or (s.tab=="Weapons" and c.group=="Melee")) then offer(c) end
+            end
+        end
+    end
+    table.sort(items,function(a,b) return a.name<b.name end)
+    s.rows=items s.head="Filter   /   "..L.field(key).."   /   "..#items.." values"
+    s.index=math.min(s.index,nrows(s))
+end
+local function toggle_filter(s,value)
+    local key=s.picker
+    local tokens,values={},{}
+    local found=false
+    local single=key=="min" or key=="max" or key=="part" or key=="cost"
+    for word in s.query:gmatch("%S+") do
+        local k,v=word:lower():match("^(%a+)=(.+)$")
+        if k~=key then tokens[#tokens+1]=word
+        else
+            for part in v:gmatch("[^,|]+") do
+                if part==value then found=true elseif not single then values[#values+1]=part end
+            end
+        end
+    end
+    if not found then values[#values+1]=value end
+    if #values>0 then tokens[#tokens+1]=key.."="..table.concat(values,",") end
+    local index=s.index
+    setquery(s,table.concat(tokens," "))
+    s.index=index
+end
+function refresh(s)
+    if s.picker then choices(s) return end
+    local t=s.tab
+    s.head=t
+    if s.u then
+        local u=s.u
+        local rows,cost=J.offers(u,t,s.filter)
+        s.rows,s.potential=rows,{}
+        for _,e in ipairs(rows) do
+            if t=="Summary" then e.info="x"..e.qty.."   /   "..e.cost.." pts each"
+            else
+                if not s.excluded[e.key] then s.potential[#s.potential+1]=e end
+                local summary="Eligible faction"
+                if e.cost then
+                    local kit=L.kit(e.c)
+                    summary=e.cost.." pts   "..L.category(e.c.cat)..(kit and ("   "..kit) or "")
+                end
+                e.info=(s.excluded[e.key] and "[  ]   " or "[x]   ")..summary
+            end
+        end
+        s.head=t=="Summary" and tr("summary") or (t.."    /    "..#s.potential.." selected     "..cost.." above budget or cap")
+        s.sub=game.translate_string("st_faction_"..u.selected_faction).."     "..u.points_left.." pts left     "..u.points_used.." spent"
+    elseif t=="Overview" then
+        s.rows,s.metrics=B.metrics(s.group)
+        s.head="Progress by "..L.field(s.group)
+    elseif t=="Statistics" then s.rows=B.stats()
+    elseif t=="Stashes" then
+        local chosen=s.rows and s.rows[s.index] and s.rows[s.index].key
+        s.stored=B.stashes(s.stashSort or "Name",s.mode)
+        s.rows=s.stored.rows
+        for i,row in ipairs(s.rows) do if row.key==chosen then s.index=i break end end
+        local a=s.stored
+        s.head=string.format("%d registered / %d included / %d%s stored / %d eligible",
+            #s.rows,a.active,a.total,a.partial and "+" or "",a.eligible)
+    elseif t=="Randomizer" then
+        if s.editSlots then
+            s.rows={}
+            for i=1,7 do
+                local k=slots[i]
+                s.rows[i]={name=k,key=k,info=s.selected[k] and "[x] Included" or "[  ] Excluded"}
+            end
+            s.head="Select slots    /    Sidearm shares Melee"
+        else
+            s.pool=preview(s)
+            local p=s.pool
+            s.rows=p.rows
+            for _,e in ipairs(p.rows) do
+                local k=e.c.gun_class
+                local kit=k and L.badge_name(k) or L.kit(e.c)
+                local copies=p.groups[e.c.v]
+                local serial=#copies>1 and ("   #"..e.r.uid) or ""
+                e.info=e.r.cond.."%"..(kit and ("   "..kit) or "")..serial.."   "..D.where(e.r)
+            end
+            s.head=slotname(s).."   /   "..p.variants.." variants   "..p.copies.." copies   "..p.excluded.." excluded"
+            s.potential=s.rows
+        end
+    else
+        s.rows=B.list(t,s.filter,s.sort)
+        s.head=t.."   /   "..#s.rows.." variants   /   "..s.sort
+    end
+    s.index=math.min(s.index,nrows(s))
+    if t=="Stashes" then s.sub="Stash Manager   /   "..s.mode
+    elseif not s.u then s.sub=t=="Randomizer" and (s.mode.."   /   "..s.copyMode) or (D.ready() and "Save-linked equipment log" or "Tracking unavailable") end
+end
+function details(s)
+    local e=s.rows[s.index]
+    local t=s.tab
+    if s.help and t=="Stashes" then
+        return {"STASH MANAGER","Register from an open stash inventory.","Type a new name above and press Rename.","Exclude keeps the stash in the index.","Show on PDA requires a charged PDA.","","Counts include individual objects.","One ammo box counts as one item.","Weapons include melee. Armor includes","helmets. A + means partial history.","","Eligible counts use current mode, gear","and MCM limits before slot selection","or search filters. Cached items never","enter draws. Retrieve items in person."}
+    end
+    if s.help then return help(s) end
+    if s.confirm then return {"CONFIRM ACTION",s.confirm,"Click Confirm to continue.","Select another line or tab to cancel."} end
+    if s.picker=="classes" then
+        return {"GUN CLASSES","Match the letter on each inventory icon.","A, B, C and D are repair classes.","No badge covers other repair types.","","Click a row to toggle a class.","For B and C only, click Deselect all,","then B, C and Show matches.","","Class choices affect firearms only.","Counts include cached guns. Draws still","require verified gear and valid slots.","","To filter by weapon type instead,","use Pick filters and choose Category."}
+    end
+    if s.picker then
+        return {"FILTER   /   "..L.field(s.picker),"Click values to include or remove them.","Multiple values in one group mean OR.","Other groups further narrow the list.","Thresholds use a single value.","CURRENT FILTERS",L.query(s.query)}
+    end
+    if s.result then
+        local pick=s.result[s.pickIndex]
+        if not s.resultInfo and (#s.result>1 or (s.missed and #s.missed>0)) then
+            local a={s.accepted and "ACCEPTED LOADOUT" or "LOADOUT"}
+            for _,p in ipairs(s.result) do append(a,{p.slot.."  /  "..p.name,D.where(p.r)}) end
+            append(a,s.missed or {})
+            return a
+        end
+        e=pick
+    end
+    if t=="Overview" then
+        local a=s.metrics
+        return {"CURRENT COLLECTION",a.n.." verified    "..a.old.." last known",a.weapons.." weapons    "..a.gunKinds.." variants",a.armor.." suits    "..a.armorKinds.." variants",
+            a.n-a.distinct.." duplicate copies",a.ready.." ready    "..a.n-a.ready.." below threshold or unknown",
+            a.stored.." registered stashes","CATALOGUE",a.owned.." / "..a.total.." now   "..math.floor(100*a.owned/math.max(1,a.total)).."%",a.ever.." previously or currently recorded",
+            "Counts use active configuration and rules.","Readiness checks parts separately."}
+    elseif t=="Summary" then
+        return {tr("summary"),s.sub,"Name   "..s.u.character_name:GetText(),"Economy   "..L.title(s.u.selected_economy),"Difficulty   "..L.title(s.u.selected_difficulty),"Start   "..L.start_location(s.u.selected_map),"All current items are listed at left.",
+        "Rerolls refund only the matching picks","made in this Journey session.","Return to creator keeps your choices.","Review your kit and press Start there."}
+    elseif s.editSlots then return {"FULL LOADOUT","Click rows to include slots.","The first eligible choice reserves its cell.","Sidearm and melee use the same cell.","Blocked or empty slots are reported."} end
+    local a={}
+    if t=="Randomizer" and not s.result then
+        if s.query~="" then append(a,{"Filters   "..L.query(s.query)}) end
+        if s.classes then
+            local list={}
+            for k in pairs(s.classes) do list[#list+1]=k=="?" and "No badge" or k end
+            table.sort(list)
+            append(a,{"Gun classes   "..(#list>0 and table.concat(list,", ") or "None")})
+        end
+        local reasons={}
+        for k,n in pairs(s.pool.reasons) do
+            if n>0 then
+                local reason=k=="Wrong slot" and "Does not fit this slot" or k
+                reasons[#reasons+1]=n.." excluded   /   "..reason
+            end
+        end
+        table.sort(reasons)
+        append(a,reasons)
+        if s.slot=="Full" then append(a,{"Full draw uses selected slots only.","Blocked slots are skipped."}) end
+        if #a>0 then table.insert(a,1,"DRAW   /   "..s.slot) end
+    end
+    if not e then
+        if t=="Stashes" then append(a,{"NO REGISTERED STASHES","Open a physical stash and click","Register with Arsenal in its header.","Empty boxes are supported."})
+        elseif t=="Collection" then append(a,{"No matches. Clear filters to browse all."})
+        else append(a,{tr("empty")}) end
+        return a
+    end
+    if t=="Stashes" then return e.lines,e end
+    if e.faction then
+        return {e.name,e.desc,"Changing faction rebuilds the native shop","and resets the previous faction loadout."},e
+    elseif e.c then
+        local pool,r,selector=a,e.r
+        if not s.u and t~="Randomizer" then
+            local copies=D.copies(e.c.v)
+            s.copy=math.min(math.max(1,#copies),s.copy)
+            r=copies[s.copy]
+            if #copies>1 then selector="Copy "..s.copy.." of "..#copies end
+        end
+        -- A scoped copy can have a different repair letter than its parent.
+        local c=r and C.get(r.sec) or e.c
+        local kit=L.kit(c)
+        a={e.name,L.description(c)}
+        if kit then a[#a+1]="Repair kit   "..kit end
+        if c.family and c.family~=c.v then
+            local family=L.item(c.family)
+            if family~=e.name then a[#a+1]="Family   "..family end
+        end
+        if s.u then
+            append(a,{"Cost   "..e.cost.." pts","After choice   "..s.u.points_left-e.cost.." pts"})
+        elseif r then
+            if selector then a[#a+1]=selector end
+            local facts,parts=B.details(r)
+            append(a,facts)
+            append(a,pool)
+            append(a,parts)
+        elseif e.info then a[#a+1]=e.info end
+    else
+        append(a,{e.name,e.detail or e.info})
+        if e.lines then append(a,e.lines) end
+    end
+    return a,e
+end
+local function go(s,k)
+    clear(s)
+    s.info,s.confirm,s.help,s.editSlots="",nil,nil,nil
+    s.tab=k s.detailPage=1 s.rolls=0 s.picker=nil
+    setquery(s,"")
+    if not s.u then s.excluded={} end
+    refresh(s)
+end
+local function continue(s)
+    if s.u then go(s,nextof(s.tabs,s.tab))
+    elseif not full_only(s) then s.slot=nextof(slots,s.slot) go(s,"Randomizer") end
+end
+local function canroll(s)
+    if s.u then return s.rolls==0 or opt("again") end
+    if R.locked(s.mode,s.slot,day()) then return false end
+    return s.rolls==0 or (opt("rerolls") and (opt("limit")==0 or s.rolls<=opt("limit")))
+end
+local function logresult(s)
+    local text={gar_tracker.now(),s.mode,s.slot,s.query}
+    for _,p in ipairs(s.result) do text[#text+1]=(p.slot or s.slot).." "..p.c.v.." #"..p.key end
+    return table.concat(text," / ")
+end
+local function spin(s)
+    if not canroll(s) or s.editSlots then s.info="Challenge limit reached" return end
+    if not s.u then
+        gar_debug.spin_phase("inventory-scan")
+        if not gar_tracker.reconcile(true) or gar_debug.spin_failed() then s.info="Enable tracking first" return end
+    end
+    gar_debug.spin_phase("refresh")
+    refresh(s)
+    if gar_debug.spin_failed() then return end
+    gar_debug.milestone("selection",(s.u and "creator" or "scan=ok").." candidates="..#s.potential)
+    if #s.potential==0 then s.info=tr("empty") return end
+    local picks,missed
+    if s.u then picks={s.potential[math.random(#s.potential)]}
+    elseif s.slot=="Full" then picks,missed=R.full(s.selected,s.filter,s.mode,s.excluded,s.copyMode)
+    else picks={R.draw(s.pool,s.mode,s.copyMode)} end
+    if #picks==0 then s.info=tr("empty") return end
+    gar_debug.spin_phase("record")
+    clear(s)
+    s.help=nil s.result=picks s.missed=missed s.rolls=s.rolls+1 s.detailPage=1
+    if not s.u then
+        D.count("spins")
+        if s.rolls>1 then D.count("rerolls") end
+        s.log=D.record(logresult(s))
+        if s.mode=="Daily" then s.logDay=day() D.data().locks.daily=s.logDay end
+    end
+    for i,e in ipairs(s.rows) do if e.key==picks[1].key then s.index=i break end end
+    if opt("style")=="Direct" then
+        -- Reuse the normal record/loadout panel without constructing either animation.
+        s.reveal=true
+        s.info="Selected   /   "..picks[1].name
+        gar_debug.milestone("direct","picks="..#picks)
+        return
+    end
+    -- A full loadout can contain several categories. Illustrate just the
+    -- first chosen slot, leaving the full retrieval list in Details.
+    local first=picks[1]
+    local sequence={first}
+    local variants=not s.u and s.mode~="Equal item"
+    local seen={}
+    if variants then seen[first.c.v]=true end
+    for _,e in ipairs(s.potential) do
+        if e.key~=first.key and (not first.slot or C.fits(e.c,first.slot)) and (not variants or not seen[e.c.v]) then
+            sequence[#sequence+1]=e
+            if variants then seen[e.c.v]=true end
+        end
+    end
+    s.plan=gar_wheel.plan(sequence,first,opt("reduced") and 0 or opt("seconds"),opt("style"))
+    gar_debug.milestone("planned","entries="..s.plan.n.." seconds="..s.plan.duration)
+    s.info="Drawing..."
+end
+local function accept(s)
+    if s.accepted or not s.result then return end
+    if s.u then
+        if J.apply(s.u,s.tab,s.result[1],s.filter,s.excluded,s.added) then
+            if s.tab=="Supplies" then go(s,"Supplies") s.info="Added. Spin again or continue to Summary."
+            else continue(s) end
+            return
+        end
+    elseif gar_tracker.reconcile(true) and R.accept(s.result,s.mode,s.slot,day(),s.mode=="Daily" and s.logDay==day(),s.filter,s.excluded) then
+        s.accepted=true
+        if s.mode=="Expedition" then
+            local list={gar_tracker.now()}
+            for _,p in ipairs(s.result) do list[#list+1]=p.slot.." / "..p.name.." / "..D.where(p.r) end
+            D.data().expedition=table.concat(list,"   |   ")
+        end
+        if s.log then s.log.status="accepted" s.log.text=logresult(s) end
+        if opt("trace") then printf("[GAR] %s",logresult(s)) end
+        s.info="Accepted. Retrieve the selected equipment yourself."
+        return
+    end
+    clear(s) refresh(s) s.info="Selection changed or blocked. Check the current list."
+end
+local function setconfirm(s,action)
+    if s.confirm~=action then s.confirm=action s.help=nil s.detailPage=1 return false end
+    s.confirm=nil
+    return true
+end
+function perform(s,id,text)
+    local e=s.rows[s.index]
+    local t=s.tab
+    if id=="Close" then return "close" end
+    if s.plan and not s.reveal then return end
+    if id~="Remove" then s.confirm=nil end
+    if id=="Faction" then go(s,"Faction") return end
+    if id=="Tab" then go(s,text) return end
+    if id=="Help" then s.help=not s.help s.detailPage=1 return end
+    if id=="Detail" or id=="DetailPrev" then
+        s.detailPage=s.detailPage+(id=="Detail" and 1 or -1)
+        return
+    end
+    if id=="Back" then clear(s) s.help=nil s.detailPage=1 refresh(s) return end
+    if id=="Next" then continue(s) return end
+    if id=="Spin" then spin(s) return end
+    if id=="Accept" then accept(s) return end
+    if id=="View" then s.resultInfo=true s.detailPage=1 return end
+    if id=="NextPick" then s.pickIndex=s.pickIndex%#s.result+1 s.resultInfo=true s.detailPage=1 return end
+    if id=="Copy" then
+        if s.result and not s.accepted and s.slot~="Full" and s.mode~="Equal item" then
+            local group=s.pool.groups[s.result[1].c.v]
+            for i,v in ipairs(group) do if s.result[1].key==v.key then s.result[1]=group[i%#group+1] break end end
+            s.resultInfo=true
+        elseif e and e.c then s.copy=s.copy%math.max(1,#D.copies(e.c.v))+1 end
+        s.detailPage=1 return
+    end
+    if s.result then return end
+    s.info="" s.detailPage=1 s.help=nil
+    if id=="Classes" and t=="Randomizer" then s.picker="classes" s.index=1
+    elseif id=="AllClasses" or id=="NoClasses" then
+        s.classes=nil
+        if id=="NoClasses" then s.classes={} end
+        s.filter.classes=s.classes
+    elseif id=="Picker" then s.picker="kind" s.index=1
+    elseif id=="Field" then s.picker=nextof(s.u and {"kind","kit","cal","variant","cost"} or {"kind","kit","cal","family","variant","state","where","min","max","part","eq","att","up","ammo","picked"},s.picker) s.index=1
+    elseif id=="Done" then s.picker=nil s.index=1
+    elseif id=="Row" then
+        s.index=tonumber(text) s.copy=1
+        e=s.rows[s.index]
+        if s.picker=="classes" then
+            if not s.classes then
+                s.classes={}
+                for _,v in ipairs(s.rows) do s.classes[v.key]=true end
+            end
+            s.classes[e.key]=not s.classes[e.key] or nil
+            s.filter.classes=s.classes
+        elseif s.picker then toggle_filter(s,e.key)
+        elseif s.editSlots then s.selected[e.key]=not s.selected[e.key]
+        elseif s.u and t~="Summary" then s.excluded[e.key]=not s.excluded[e.key]
+        else return end
+    elseif id=="Apply" or id=="Clear" then
+        if id=="Clear" and t=="Randomizer" then s.classes=nil end
+        setquery(s,id=="Apply" and text or "") s.info=s.filter.error or ""
+    elseif id=="All" or id=="None" then
+        for _,v in ipairs(s.rows) do s.excluded[v.key]=id=="None" end
+    elseif id=="Defaults" then s.excluded=J.defaults(s.u)
+    elseif id=="Manual" and e and not s.excluded[e.key] then s.result={e} accept(s) return
+    elseif id=="Weapon" or id=="Armor" or id=="Entire" then
+        local which=id=="Entire" and "All" or id
+        if J.refund(s.u,which,s.added) then go(s,id=="Entire" and s.tabs[1] or id) return end
+        s.info="Could not refund a selection. Check the creator."
+    elseif id=="Sort" then s.sort=nextof({"Name","Condition","Category","Acquired","Quantity","Usage"},s.sort)
+    elseif id=="Group" then s.group=nextof({"group","cat","repair","caliber","family"},s.group) s.index=1
+    elseif selectors[id] and t=="Randomizer" then
+        local field=({Slot="slot",Mode="mode",CopyMode="copyMode"})[id]
+        if s.picker or s.editSlots or (id=="Slot" and full_only(s)) then return end
+        local value=selectors[id][tonumber(text)]
+        if not value or s[field]==value then return end
+        s[field]=value
+        if full_only(s) then s.slot="Full" end
+        if id~="CopyMode" then s.rolls=0 end
+        s.index=1
+    elseif id=="Slots" and s.slot=="Full" then s.editSlots=not s.editSlots s.index=1
+    elseif id=="Exclude" and e then s.excluded[e.key]=true
+    elseif id=="Restore" then s.excluded={}
+    elseif id=="StashSort" then s.stashSort=nextof({"Name","Region","Items"},s.stashSort or "Name")
+    elseif t=="Stashes" and e and (id=="Rename" or id=="Toggle" or id=="Remove") then
+        if id=="Remove" and not setconfirm(s,"Unregister "..e.name.."?") then return end
+        s.info=gar_tracker.manage(e.key,id,text)
+    elseif id=="Map" and e and t=="Stashes" then
+        local problem=gar_map.check_focus(e.key)
+        if problem then s.info=problem else return "map" end
+    elseif id=="Scan" then s.info=gar_tracker.reconcile(true) and "Reconciled" or "Tracking unavailable"
+    elseif id=="Export" and t=="Statistics" then
+        gar_debug.export()
+        s.info="Exported statistics, equipment and draw history to the X-Ray log."
+    end
+    refresh(s)
+end
+function actions(s)
+    local a={}
+    local function add(id,label,enabled) a[#a+1]={id=id,label=label or id,enabled=enabled~=false} end
+    local t=s.tab
+    if s.picker=="classes" then
+        add("Done","Show matches") add("AllClasses","Select all") add("NoClasses","Deselect all")
+        return a
+    end
+    if s.picker then add("Field","Next field >") add("Done","Show matches") return a end
+    if s.result then
+        if not s.accepted then
+            add("Accept",tr("accept"))
+            add("Spin",tr("reroll"),canroll(s))
+            if not s.u and s.mode~="Equal item" and s.slot~="Full" and s.copyMode=="Choose" then add("Copy","Next copy") end
+        end
+        add("View","Details")
+        if #s.result>1 then add("NextPick","Next pick") end
+        add("Back","To filters")
+        if not full_only(s) then add("Next",s.u and "Skip" or "Next slot") end
+    elseif s.u then
+        if t=="Summary" then
+            add("Close","Return to creator")
+            if opt("again") then
+                if opt("factions") then add("Faction","Reroll faction") end
+                if opt("guns") then add("Weapon","Reroll weapon") end
+                if opt("armor") then add("Armor","Reroll armor") end
+                add("Entire","Reroll all")
+            end
+        else
+            add("Spin",tr("spin"),#s.potential>0 and canroll(s))
+            add("Next","Continue")
+            if opt("manual") then add("Manual","Use selected",s.rows[s.index]~=nil and not s.excluded[s.rows[s.index].key]) end
+            add("All","Select all") add("None","Deselect all")
+            if t=="Faction" then add("Defaults","Eligible defaults") end
+        end
+    elseif t=="Randomizer" then
+        if not s.editSlots then
+            add("Spin",tr("spin"),#s.potential>0 and canroll(s))
+            add("Classes",s.classes and "Gun classes *" or "Gun classes")
+            add("Exclude","Exclude copy",#s.rows>0) add("Restore","Clear exclusions")
+        end
+        if s.slot=="Full" then add("Slots",s.editSlots and "Done" or "Choose slots") end
+    elseif t=="Overview" then add("Group","Group by >") add("Scan","Reconcile")
+    elseif t=="Stashes" then
+        local e=s.rows[s.index]
+        add("Rename","Rename",e~=nil)
+        add("Toggle",e and e.included and "Exclude" or "Include",e~=nil)
+        add("Map","Show on PDA Map",e~=nil)
+        add("Remove",s.confirm and "Confirm" or "Unregister",e~=nil)
+        add("StashSort","Sort / "..(s.stashSort or "Name"))
+        add("Scan","Reconcile")
+    elseif t=="Statistics" then add("Export","Export to log")
+    else add("Sort","Sort by >") add("Copy","Next copy") end
+    return a
+end

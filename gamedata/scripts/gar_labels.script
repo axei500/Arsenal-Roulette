@@ -1,0 +1,159 @@
+-- Convert configuration keys to UI text at the point of display. Keep the
+-- original values for matching, grouping, object identity and save records.
+local categories={
+    w_rifle="Rifle",w_smg="Submachine gun",w_sniper="Sniper rifle",w_pistol="Pistol",
+    w_shotgun="Shotgun",w_melee="Melee weapon",w_explosive="Explosive",w_misc="Other weapon",
+    w_ammo="Ammunition",w_machine_gun="Machine gun",w_lmg="Light machine gun",
+    o_light="Light armor",o_medium="Medium armor",o_heavy="Heavy armor",o_sci="Scientific suit",
+    o_helmet="Helmet",o_backpack="Backpack",i_backpack="Backpack",i_attach="Attachment",
+    i_arty="Artifact",i_arty_cont="Artifact container",i_arty_junk="Junk artifact",
+    i_misc="Miscellaneous",i_mutant_raw="Raw meat",i_mutant_cooked="Cooked meat",
+    i_mutant_part="Mutant part",i_mutant_belt="Mutant trophy",i_kit="Kit",i_medical="Medical supplies"
+}
+local itemNames={}
+function reset() itemNames={} end
+local function words(s)
+    if not s or s=="" or s=="-" then return "Unknown" end
+    return (s:gsub("_+"," "):gsub("^%l",string.upper))
+end
+local function translated(key)
+    local text=game.translate_string(key)
+    if text and text~="" and text~=key then
+        return (text:gsub("%%c%[[^%]]+%]",""):gsub("\\n"," "):match("^%s*(.-)%s*$"))
+    end
+end
+function title(key)
+    if not key or key=="" then return "Unknown" end
+    key=tostring(key)
+    return translated(key) or words(key:gsub("^ui_st_",""):gsub("^st_",""))
+end
+function start_location(key)
+    if not key or key=="random_location" then return "Random location" end
+    return translated("ui_st_"..key) or region(tostring(key))
+end
+function category(key)
+    return categories[key] or words(key and key:gsub("^[woi]_",""))
+end
+function item(sec)
+    if not sec or sec=="" then return "Unknown item" end
+    if itemNames[sec] then return itemNames[sec] end
+    if ini_sys:section_exist(sec) then
+        for _,field in ipairs({"inv_name_short","inv_name","name"}) do
+            local key=ini_sys:r_string_ex(sec,field)
+            if key and key~="" then
+                local label=translated(key)
+                if not label and not key:find("_",1,true) then label=key end
+                if label and label~="" then
+                    itemNames[sec]=label
+                    return label
+                end
+            end
+        end
+    end
+    return words(sec:gsub("^wpn_",""):gsub("^prt_[wo]_",""):gsub("^up_",""))
+end
+function equipment_list(str)
+    local labels={}
+    for token in (str or ""):gmatch("[^,]+") do
+        local key=token:match("^%s*(.-)%s*$")
+        if key~="" then labels[#labels+1]=item(key) end
+    end
+    return #labels>0 and table.concat(labels,", ") or "None"
+end
+local classes={pistol="A",shotgun="B",rifle_5="C",rifle_7="D"}
+function badge(raw) return classes[raw] end
+function badge_name(k) return k=="?" and "No badge" or "Class "..k end
+function kit(c)
+    local custom=gar_catalogue.rule("repair",c.raw)
+    if custom then return custom end
+    local k=c.gun_class
+    if k and k~="?" then return badge_name(k) end
+    local t=c.repair and c.repair:match("^Type (%u) / ")
+    if t then return "Type "..t end
+    if c.raw and c.raw~="-" then return words(c.raw) end
+    return k and "No badge" or nil
+end
+function caliber(key)
+    if not key or key=="-" then return "Unknown caliber" end
+    if key:match("^%d+%.?%d*x%d+$") and not key:match("^12x") then return key.." mm" end
+    return words(key)
+end
+function description(c)
+    local parts={category(c.cat)}
+    if c.caliber and c.caliber~="-" then parts[#parts+1]=caliber(c.caliber) end
+    return table.concat(parts,"   /   ")
+end
+local regions={l09_deadcity="Dead City",l01_escape="Cordon",l04_darkvalley="Dark Valley",
+    l06_rostok="Wild Territory",l05_bar="Rostok",l07_military="Army Warehouses",
+    l10_radar="Radar",l10_red_forest="Red Forest",l10_limansk="Limansk",l12_stancia="Chernobyl NPP (South)"}
+function region(map)
+    if not map or map=="" then return "Unknown region" end
+    return translated(map) or regions[map] or (map:find("_",1,true) and words(map:gsub("^l%d+[%a]?_","")) or map)
+end
+local slots={[1]="Sidearm / melee",[2]="Secondary",[3]="Primary",[7]="Armor",[12]="Helmet",[13]="Backpack"}
+function equipped(slot)
+    return slots[slot] and ("Equipped - "..slots[slot]) or "Equipped"
+end
+local fields={kind="Category",cat="Category",group="Group",kit="Repair kit",repair="Repair kit",
+    cal="Caliber",caliber="Caliber",family="Family",variant="Variant",cost="Maximum cost",
+    min="Minimum condition",max="Maximum condition",part="Weakest part minimum",state="Ownership",
+    where="Location",eq="Equipped",att="Attachments",up="Upgrades",ammo="Reserve ammo",
+    picked="Previously selected",used="Previously fired"}
+function field(key) return fields[key] or words(key) end
+local states={owned="Currently owned",old="Last known",previous="Previously owned",missing="Missing",
+    duplicates="Duplicates",ready="Combat ready",repair="Needs repair or inspection"}
+function value(key,v)
+    if key=="kind" then return category(v) end
+    if key=="kit" then
+        local custom=gar_catalogue.rule("repair",v)
+        if custom then return custom end
+        local k=badge(v) or v:match("^([a-dA-D])$")
+        return k and badge_name(k:upper()) or words(v)
+    end
+    if key=="cal" then return caliber(v) end
+    if key=="variant" or key=="family" then return item(v) end
+    if key=="where" and v:match("^l%d+[%a]?_") then return region(v) end
+    if key=="where" and v=="pack" then return "Inventory" end
+    if key=="where" and v=="stash" then return "Stashes" end
+    if key=="state" then return states[v] or words(v) end
+    if key=="cost" then return v.." pts" end
+    if key=="min" or key=="max" or key=="part" then return v.."%" end
+    return words(v)
+end
+function query(text)
+    local parts={}
+    for word in text:gmatch("%S+") do
+        local key,list=word:lower():match("^(%a+)=(.+)$")
+        if fields[key] then
+            local values={}
+            for v in list:gmatch("[^,|]+") do values[#values+1]=value(key,v) end
+            parts[#parts+1]=field(key).."  "..table.concat(values,", ")
+        else parts[#parts+1]=word:gsub("_"," ") end
+    end
+    return #parts>0 and table.concat(parts,"   /   ") or "All"
+end
+
+-- Older saves keep compact section IDs in these two text records. Decode only
+-- the known formats and leave unrelated notes (including milestones) alone.
+function history(text)
+    local when,mode,slot,filters,picks=text:match("^(.-) / (.-) / (.-) / (.-) / (.+)$")
+    if not picks then return text end
+    picks=picks:gsub("(%S+) #(%d+)",function(sec,serial)
+        return item(sec).." (copy #"..serial..")"
+    end)
+    local result=picks.."   /   "..when.."   /   "..mode
+    if slot=="Full" then result=result.."   /   Full loadout" end
+    if filters~="" then result=result.."   /   "..query(filters) end
+    return result
+end
+function expedition(text)
+    -- Older retrieval lists stored the raw map after a slash.
+    text=text:gsub(" / (l%d+[%a]?_[%w_]+)",function(map) return " / "..region(map) end)
+    return (text:gsub(" / Equipped (%d+)",function(id) return " / "..equipped(tonumber(id)) end))
+end
+function loadout(text)
+    local faction,economy,gear=text:match("^([^,]+), ([^,]+), (.+)$")
+    if not gear then return text end
+    gear=gear:gsub("([%w_%.%-]+) x(%d+)",function(sec,count) return item(sec).." x"..count end)
+    return (translated("st_faction_"..faction) or words(faction)).." / "..title(economy).." / "..gear
+end

@@ -1,0 +1,278 @@
+-- Stage a complete scan before touching the database. Keep only scalar identities.
+local dirty, deadline, nextCheck, pending, lastTick = false,0,0,{},0
+local scanning,removing=false,{}
+local D=gar_database
+local function state() return gar_database.data() end
+local function live()
+    return gar_mcm.get("enabled") and gar_mcm.get("tracking") and db and db.actor and db.actor:alive()
+end
+function now()
+    local y,m,d,h,mi=game.get_game_time():get()
+    return string.format("%04d-%02d-%02d %02d:%02d",y,m,d,h,mi)
+end
+function mark()
+    if not dirty then deadline=time_global()+180 dirty=true end
+end
+function reset()
+    dirty,deadline,nextCheck,pending,lastTick=false,0,0,{},0
+    scanning,removing=false,{}
+    gar_map.reset()
+end
+function identity(o) return o:section().."@"..o:name() end
+function inspect(o,c)
+    local r={id=o:id(),sec=o:section(),token=o:name(),v=c.v,cond=math.floor(o:condition()*100+0.5),parts={},up="",att=""}
+    if c.group=="Weapons" or c.group=="Armor" or c.group=="Helmets" then
+        local parts=item_parts.get_parts_con(o,nil,false)
+        if gar_debug.spin_failed() then return r end
+        for part,n in pairs(parts or {}) do
+            if part~=r.sec and part~=c.v and type(n)=="number" and n>=0 and n<=100 then
+                r.parts[part]=n
+                r.pmin=math.min(r.pmin or 100,n)
+            end
+        end
+        local upgrades=utils_item.get_upgrades_installed(o) or {}
+        local u={}
+        for _,k in ipairs(upgrades) do u[#u+1]=tostring(k) end
+        table.sort(u)
+        r.up=table.concat(u,", ")
+    end
+    if c.group=="Weapons" then
+        local a={}
+        for _,f in ipairs({utils_item.get_attached_scope,utils_item.get_attached_silencer,utils_item.get_attached_gl}) do
+            local v=f(o)
+            if type(v)=="string" and v~="" then a[#a+1]=v end
+        end
+        r.att=table.concat(a,", ")
+    elseif c.group=="Armor" then
+        local outfit=o:cast_CustomOutfit()
+        if outfit then r.allow_h=outfit.bIsHelmetAvaliable and true or false r.allow_b=outfit.bIsBackpackAvaliable and true or false end
+    end
+    return r
+end
+local function snapshot(owner,pack)
+    local s,slots,seen={items={},ammo={},summary={weapons=0,armor=0,other=0}},{},{}
+    local function take(_,o)
+        if gar_debug.spin_failed() then return end
+        if not (o and o.id and o.section) then return end
+        local id=o:id()
+        if type(id)~="number" or id<1 or id>=65535 or seen[id] then return end
+        if o.parent and owner.id then
+            local parent=o:parent()
+            if not parent or parent:id()~=owner:id() then return end
+        end
+        local sec=o:section()
+        if not sec or sec=="" then return end
+        seen[id]=true
+        if IsAmmo(o) then
+            D.add_count(s.summary)
+            s.ammo[sec]=(s.ammo[sec] or 0)+o:ammo_get_count()
+            return
+        end
+        local c=gar_catalogue.get(sec)
+        D.add_count(s.summary,c)
+        if not c then return end
+        local r=o.name and o.condition and gar_debug.guard("inspect item",inspect,o,c)
+        if not r then
+            -- The object was present. A failed parts/attachment read must
+            -- not look like a removal followed by a new acquisition.
+            s.unread=s.unread or {}
+            s.unread[tostring(id)]=sec
+            return
+        end
+        r.eq=slots[r.id]
+        s.items[#s.items+1]=r
+    end
+    if pack then
+        for i=1,13 do
+            if gar_debug.spin_failed() then return end
+            local o=owner:item_in_slot(i)
+            if o and o.id and o:id() then slots[o:id()]=i take(owner,o) end
+        end
+        if not gar_debug.spin_failed() then owner:iterate_inventory(take,owner) end
+    else owner:iterate_inventory_box(take,owner) end
+    return s
+end
+-- Match the container types used by GAMMA stash_capacities. Keep the saved
+-- ID as a lookup key only. Require a matching physical identity on every scan.
+local function personal(id)
+    local data=alife_storage_manager.get_state()
+    return data and data.player_created_stashes and data.player_created_stashes[id]
+end
+function supported(o)
+    if not (o and o.id and o.section and o.name and o.position and o.iterate_inventory_box and IsInvbox(o)) then return false end
+    local sec,id=o:section(),o:id()
+    if type(id)~="number" or id<=0 or id>=65535 or not sec or not o:name() then return false end
+    return sec=="inventory_box" or sec=="inv_backpack" or (personal(id) and true)
+        or (ini_sys:section_exist(sec) and ini_sys:r_string_ex(sec,"placeable_type")=="stash")
+end
+function can_register()
+    return live() and gar_mcm.get("stashes") and not D.frozen()
+end
+local function remember_position(b,p)
+    if p and p.x and p.y and p.z then b.x,b.y,b.z=p.x,p.y,p.z end
+end
+local function moved(b,p)
+    return b.x and p and (b.x-p.x)^2+(b.y-p.y)^2+(b.z-p.z)^2>4
+end
+local function server_map(se)
+    if not se or type(se.m_game_vertex_id)~="number" or se.m_game_vertex_id<0 or se.m_game_vertex_id>=65535 then return end
+    local graph=game_graph()
+    local vertex=graph and graph:vertex(se.m_game_vertex_id)
+    if vertex then return alife():level_name(vertex:level_id()) end
+end
+-- A server record permits a map pin, never a scan of unloaded contents.
+-- Removal requests can be vetoed by other addons. Resolve them after dispatch.
+local function observe(b,key,scan)
+    if b.missing then return false end
+    local se=alife_object(b.id)
+    local region=server_map(se)
+    local request=removing[key]
+    if request and request.cancel then removing[key]=nil request=nil end
+    if not se and request and b.map==level.name() and not level.object_by_id(b.id) then
+        b.missing=true
+        removing[key]=nil
+        return false
+    end
+    if b.personal and not personal(b.id) then return false end
+    if se then
+        local token=se:section_name().."@"..se:name()
+        if (b.token and token~=b.token) or (region and b.map and region~=b.map) or moved(b,se.position) then
+            b.missing=true
+            return false
+        end
+        if b.token and (b.map or region) then
+            b.map=b.map or region
+            if not b.x then remember_position(b,se.position) end
+            gar_map.anchor(key,true)
+        end
+    end
+    if not scan or (b.map and b.map~=level.name()) then return false end
+    local o=level.object_by_id(b.id)
+    if not (o and o.id and o:id()==b.id) then return false end
+    -- Tokenless legacy auto entries must still be in the native personal table.
+    if not b.token and (not b.personal or not supported(o)) then return false end
+    if not IsInvbox(o) or (b.token and b.token~=identity(o)) or moved(b,o:position()) then
+        b.missing=true
+        gar_map.anchor(key,false)
+        return false
+    end
+    if se and (se:section_name().."@"..se:name())~=identity(o) then return false end
+    b.token,b.map=identity(o),level.name()
+    if not b.x then remember_position(b,o:position()) end
+    removing[key]=nil
+    gar_map.anchor(key,true)
+    return snapshot(o,false)
+end
+local function scan_all(full)
+    local shots={pack=snapshot(db.actor,true)}
+    if gar_debug.spin_failed() then return false end
+    local boxesSeen=0
+    local enabled=gar_mcm.get("stashes")
+    for key,b in pairs(state().boxes) do
+        if full or b.online or pending[key] or b.map==level.name() or not b.map then
+            gar_map.anchor(key,false)
+            shots[key]=gar_debug.guard("observe "..key,observe,b,key,enabled) or false
+            if gar_debug.spin_failed() then return false end
+            b.online=shots[key]~=false
+            if b.online then boxesSeen=boxesSeen+1 end
+        end
+    end
+    local stamp=now()
+    D.merge(shots,stamp)
+    for k,reason in pairs(pending) do
+        if reason~="box" and not state().items[k] then D.count(reason) end
+    end
+    pending,dirty,nextCheck={},false,time_global()+gar_mcm.get("interval")*1000
+    gar_debug.guard("stash markers",gar_map.sync)
+    gar_debug.log("Reconciled "..#shots.pack.items.." carried items and "..boxesSeen.." boxes at "..stamp)
+    return true
+end
+function reconcile(full)
+    if scanning or gar_debug.spin_failed() or not live() or D.frozen() then return false end
+    scanning=true
+    local ok=gar_debug.guard("inventory scan",scan_all,full)
+    scanning=false
+    if not ok then D.mark_old() end
+    return ok or false
+end
+local function notify(text)
+    if gar_mcm.get("notifications") and actor_menu and actor_menu.set_msg then
+        gar_debug.guard("stash notice",actor_menu.set_msg,1,text,3)
+    end
+end
+function register(o)
+    if not can_register() or not supported(o) then return end
+    local pos=o:position()
+    if not pos or pos:distance_to(db.actor:position())>4 then return end
+    local id=o:id()
+    local current=level.object_by_id(id)
+    if not supported(current) or identity(current)~=identity(o) then return end
+    local key="b"..id
+    if state().boxes[key] then return end
+    local b={id=id,map=level.name(),token=identity(o),personal=not not personal(id),included=true,online=false}
+    remember_position(b,pos)
+    b.name=gar_debug.guard("stash name",gar_map.existing_name,id) or D.clean_name(D.region(b).." stash "..id)
+    state().boxes[key]=b
+    reconcile(true)
+    notify("Registered with Arsenal - "..b.name)
+    return b
+end
+function manage(key,action,text)
+    local b=state().boxes[key]
+    if not b or D.frozen() then return "Stash unavailable" end
+    if action=="Remove" then
+        state().boxes[key],removing[key],pending[key]=nil,nil,nil
+        D.forget(key)
+        gar_debug.guard("remove marker",gar_map.remove,b)
+        notify("Unregistered - "..b.name)
+        return "Unregistered "..b.name
+    elseif action=="Rename" then
+        local name=D.clean_name(text)
+        if not name then return "Enter a stash name" end
+        b.name=name
+    elseif action=="Toggle" then b.included=not b.included
+    else return end
+    gar_debug.guard("update marker",gar_map.refresh,b)
+    return b.name..(b.included and " / Included" or " / Excluded")
+end
+function removal_requested(data)
+    local key=data and data.stash_id and ("b"..data.stash_id)
+    if key and state().boxes[key] then
+        removing[key]=data
+        pending[key]="box"
+        mark()
+    end
+end
+function unregistered(se)
+    -- Only a candidate for retirement. Confirm absence after engine callbacks
+    -- finish, on the same level. Never dereference the departing server object later.
+    if not (se and se.id) then return end
+    local key="b"..se.id
+    if state().boxes[key] then removal_requested({stash_id=se.id}) end
+end
+function created(data)
+    -- Reuse of a registered ID by a newly created stash is positive evidence.
+    local b=data and data.stash_id and state().boxes["b"..data.stash_id]
+    if b then b.missing=true b.online=false pending["b"..b.id]="box" mark() end
+end
+function box_event(box)
+    if box and box.id and box:id() then pending["b"..box:id()]="box" end
+    mark()
+end
+function observe_loss(obj,reason)
+    if not obj or not live() then return end
+    local k=tostring(obj:id())
+    if state().items[k] and state().items[k].loc=="pack" then pending[k]=reason end
+    mark()
+end
+function update()
+    local t=time_global()
+    gar_debug.guard("PDA focus",gar_map.update,t)
+    if t<lastTick then nextCheck=0 deadline=t end
+    lastTick=t
+    if (dirty and t>=deadline) or t>=nextCheck then
+        dirty=false
+        nextCheck=t+30000
+        if live() then gar_debug.guard("scan",reconcile,false) end
+    end
+end

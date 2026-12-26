@@ -1,0 +1,222 @@
+-- Only plain tables in save data. No metadata or live objects are serialized.
+local dbv, exact, families, active, unknown
+local function number(n) return type(n)=="number" and n>=0 and n or 0 end
+local function map(t) return type(t)=="table" and t or {} end
+local function valid_string(s,default) return type(s)=="string" and s or default end
+local function empty()
+    return {schema=3,serial=0,items={},boxes={},history={},seen={},locks={},stats={},usage={},picked={},ammo={}}
+end
+local function increment(k,n) dbv.stats[k]=number(dbv.stats[k])+(n or 1) end
+function data() return dbv end
+function ready() return active and not unknown end
+function frozen() return unknown~=nil end
+function reset_stats()
+    dbv.stats,dbv.usage,dbv.picked,dbv.history={},{},{},{}
+    dbv.journey=nil
+    for _,r in pairs(dbv.items) do r.hits=0 r.used=nil end
+end
+function count(k,n) if gar_mcm.get("stats") then increment(k,n) end end
+local function push(t,k,r)
+    t[k]=t[k] or {}
+    table.insert(t[k],r)
+end
+function reindex()
+    exact,families={},{}
+    for _,r in pairs(dbv.items) do
+        local c=gar_catalogue.get(r.sec)
+        if c then r.v=c.v end
+        if c and (r.loc=="pack" or gar_mcm.get("stashes")) then
+            push(exact,c.v,r)
+            push(families,c.family,r)
+        end
+    end
+end
+function copies(v) return exact[v] or {} end
+function related(f) return families[f] or {} end
+function mark_old()
+    for _,r in pairs(dbv.items) do r.verified=false end
+    for _,b in pairs(dbv.boxes) do b.online=false end
+end
+function clean_name(name)
+    if type(name)~="string" then return end
+    local s=name:gsub("%%c%[[^%]]*%]",""):gsub("[%%\\%c]"," "):gsub("%s+"," "):sub(1,38):match("^%s*(.-)%s*$")
+    if s~="" then return s end
+end
+function region(b)
+    return gar_labels.region(b.map)
+end
+function add_count(s,c)
+    if c and (c.group=="Weapons" or c.group=="Melee") then s.weapons=s.weapons+1
+    elseif c and (c.group=="Armor" or c.group=="Helmets") then s.armor=s.armor+1
+    else s.other=s.other+1 end
+end
+function total(b)
+    local s=b.summary
+    return s and (s.weapons+s.armor+s.other) or 0
+end
+function restore(src)
+    dbv,active,unknown=empty(),false,nil
+    src=map(src)
+    if src.schema~=nil and src.schema~=1 and src.schema~=2 and src.schema~=3 then unknown=src end
+    if src.schema==1 or src.schema==2 or src.schema==3 then
+        dbv.serial=number(src.serial)
+        for k,b in pairs(map(src.boxes)) do
+            -- An ignored row was an explicit opt-out from the old discovery loop.
+            if type(b)=="table" and not b.ignored and type(b.id)=="number" and b.id>0 and b.id<65535
+                and b.id%1==0 and k=="b"..b.id and type(b.name)=="string" then
+                local t={id=b.id,name=clean_name(b.name) or ("Stash "..b.id),map=valid_string(b.map),
+                    token=valid_string(b.token),personal=b.personal==true or b.auto==true,
+                    included=b.included~=false,missing=b.missing==true,online=false}
+                if type(b.x)=="number" and type(b.z)=="number" and type(b.y)=="number" then
+                    t.x,t.y,t.z=b.x,b.y,b.z
+                end
+                if type(b.summary)=="table" and type(b.summary.weapons)=="number" and type(b.summary.armor)=="number" and type(b.summary.other)=="number" then
+                    local s=b.summary
+                    t.summary={weapons=number(s.weapons),armor=number(s.armor),other=number(s.other),partial=s.partial==true}
+                end
+                dbv.boxes[k]=t
+            end
+        end
+        for _,k in ipairs({"stats","usage","picked"}) do
+            for key,n in pairs(map(src[k])) do dbv[k][key]=number(n) end
+        end
+        for k,v in pairs(map(src.seen)) do if type(k)=="string" and type(v)=="string" then dbv.seen[k]=v end end
+        for k,v in pairs(map(src.locks)) do if type(k)=="string" and type(v)=="string" then dbv.locks[k]=v end end
+        local hist=map(src.history)
+        for i=math.max(1,#hist-99),#hist do
+            local e=hist[i]
+            if type(e)=="table" and type(e.text)=="string" then table.insert(dbv.history,{text=e.text,status=tostring(e.status or "closed")}) end
+        end
+        local ids={}
+        for _,raw in pairs(map(src.items or src.records)) do
+            if type(raw)=="table" and type(raw.id)=="number" and raw.id>0 and raw.id<65535 and raw.id%1==0
+                and type(raw.sec)=="string" and type(raw.token)=="string"
+                and (raw.loc=="pack" or dbv.boxes[raw.loc]) and gar_catalogue.get(raw.sec) then
+                local r={}
+                for _,name in ipairs({"id","sec","token","loc","uid","hits","cond","pmin","parts","at","used","eq","att","up","allow_h","allow_b"}) do
+                    r[name]=raw[name]
+                end
+                r.allow_h,r.allow_b=r.allow_h==true,r.allow_b==true
+                dbv.serial=math.max(dbv.serial,number(r.uid))
+                if number(r.uid)==0 or ids[r.uid] then dbv.serial=dbv.serial+1 r.uid=dbv.serial end
+                ids[r.uid]=true
+                r.hits=number(r.hits)
+                r.cond=math.min(100,number(r.cond))
+                if type(r.pmin)~="number" then r.pmin=nil end
+                r.verified=false
+                local safe={}
+                for part,n in pairs(map(r.parts)) do if type(part)=="string" and type(n)=="number" and n>=0 and n<=100 then safe[part]=n end end
+                r.parts=safe
+                r.at=valid_string(r.at,"?")
+                r.used=valid_string(r.used)
+                if type(r.eq)~="number" then r.eq=nil end
+                if type(r.att)~="string" then r.att="" end
+                if type(r.up)~="string" then r.up="" end
+                dbv.items[tostring(r.id)]=r
+            end
+        end
+        -- Legacy copies only described catalogue gear. Never infer an empty box from them.
+        local partial={}
+        for _,r in pairs(dbv.items) do
+            local b=dbv.boxes[r.loc]
+            if b and not b.summary then
+                partial[r.loc]=partial[r.loc] or {weapons=0,armor=0,other=0,partial=true}
+                add_count(partial[r.loc],gar_catalogue.get(r.sec))
+            end
+        end
+        for key,s in pairs(partial) do dbv.boxes[key].summary=s end
+        if type(src.expedition)=="string" then dbv.expedition=src.expedition end
+        if type(src.journey)=="string" then dbv.journey=src.journey end
+    end
+    reindex()
+    return true
+end
+-- Keep the source intact if a known version cannot be decoded by a modded catalogue.
+function protect(src)
+    dbv,active,unknown,exact,families=empty(),false,src,{},{}
+end
+function save() return unknown or dbv end
+function where(r)
+    if r.loc=="pack" then return r.eq and gar_labels.equipped(r.eq) or "Inventory" end
+    local b=dbv.boxes[r.loc]
+    local text=b and b.name or "Storage"
+    if b and b.map and b.map~="" then
+        local area=region(b)
+        if not text:lower():find(area:lower(),1,true) then text=text.." / "..area end
+    end
+    return (r.verified and "" or "[Last known] ")..text
+end
+-- Keep the previous machine-readable location terms valid in manual searches.
+function location_terms(r)
+    if r.loc=="pack" then return "pack "..where(r)..(r.eq and (" equipped "..r.eq) or "") end
+    local b=dbv.boxes[r.loc]
+    return "stash "..where(r).." "..(b and b.map or "")
+end
+function forget(loc)
+    dbv.ammo[loc]=nil
+    for k,r in pairs(dbv.items) do if r.loc==loc then dbv.items[k]=nil end end
+    reindex()
+end
+-- Replace only completely observed containers. Transfers are resolved before removals.
+function merge(snapshots,stamp)
+    if unknown then return end
+    local incoming={}
+    for loc,s in pairs(snapshots) do
+        if s then
+            dbv.ammo[loc]=s.ammo or {}
+            local b=dbv.boxes[loc]
+            if b and s.summary then b.summary=s.summary end
+            for _,r in ipairs(s.items) do
+                local k=tostring(r.id)
+                if loc=="pack" or not incoming[k] then
+                    r.loc=loc
+                    incoming[k]=r
+                end
+            end
+        end
+    end
+    for k,r in pairs(dbv.items) do
+        local shot=snapshots[r.loc]
+        if shot==false or (shot and shot.unread and shot.unread[k]==r.sec) then r.verified=false
+        elseif shot and not incoming[k] then dbv.items[k]=nil end
+    end
+    for k,r in pairs(incoming) do
+        local old=dbv.items[k]
+        if old and old.token==r.token and old.v==r.v then
+            r.uid,r.at,r.hits,r.used=old.uid,old.at,old.hits,old.used
+        else
+            dbv.serial=dbv.serial+1
+            r.uid,r.at,r.hits=dbv.serial,stamp,0
+            count("acquired")
+        end
+        if gar_mcm.get("history") and not dbv.seen[r.v] then
+            dbv.seen[r.v]=stamp
+            count("discovered")
+            if gar_mcm.get("stats") and dbv.stats.discovered and dbv.stats.discovered%10==0 then record("Milestone  "..dbv.stats.discovered.." variants / "..stamp).status="discovered" end
+        end
+        r.verified=true
+        dbv.items[k]=r
+    end
+    if snapshots.pack then active=true end
+    reindex()
+end
+function fired(id,stamp)
+    local r=dbv.items[tostring(id)]
+    if not r or r.loc~="pack" or not gar_mcm.get("usage") then return end
+    r.hits,r.used=r.hits+1,stamp
+    dbv.usage[r.v]=(dbv.usage[r.v] or 0)+1
+end
+function ammo(c)
+    local n=0
+    for sec in c.ammo:gmatch("[^,%s]+") do n=n+((dbv.ammo.pack or {})[sec] or 0) end
+    return n
+end
+function record(text)
+    if not gar_mcm.get("stats") then return end
+    local h=dbv.history
+    if #h>=100 then table.remove(h,1) end
+    local e={text=text,status="offered"}
+    h[#h+1]=e
+    return e
+end
+restore(nil)

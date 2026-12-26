@@ -1,0 +1,47 @@
+Arsenal Roulette | Bug report
+
+Give this report a short title, such as “Busy Hands when pressing Spin”.
+Replace the prompts below. Leave anything unknown blank.
+
+What did you expect?
+What happened instead?
+How often does this happen?   ____ times in ____ attempts
+
+Steps to reproduce
+1.
+2.
+3.
+
+Setup
+Arsenal Roulette version (this package is v0.1.0-beta.1)
+GAMMA definition / update date
+Anomaly version, Modded Exes build and renderer if known
+Screen resolution, aspect ratio, UI scaling and language
+Other addons or overrides for inventory, PDA, MCM, loadouts or animations
+MO2 left-pane position and any conflicting Arsenal Roulette files
+New installation or upgrade from version
+New game or existing save / did it work before the update?
+
+If the problem involves a draw
+Manager or Journey stage, slot, mode and copy policy
+Wheel, Horizontal reel or Result only / duration / reduced motion / sound
+Eligible count, gun classes, other filters and reroll number
+Last click and last visible result or item
+Was the item equipped, carried, or in a registered stash?
+Did you see Busy Hands? Which option did you choose?
+
+If the problem involves tracking or saves
+Map, type of container, participation and verification status
+Expected and displayed item counts or copy numbers
+What changed after Reconcile, travel, saving or restarting?
+Were the matching .scop and .scoc files both present?
+
+Evidence
+Copy the latest X-Ray log from Anomaly/appdata/logs BEFORE restarting.
+Include the first error, nearby [GAR] spin= entries, warning text,
+[BusyHandsDebug] lines and stack trace if available. A timestamped clip
+or a screenshot of the affected panel is helpful.
+
+Remove personal information from log excerpts and media. Avoid posting
+save files, account names or unredacted paths in a public report.
+If warned, return to the main menu. Keep the last good save pair intact.

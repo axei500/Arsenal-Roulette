@@ -1,0 +1,147 @@
+local function opt(k) return gar_mcm.get(k) end
+function compare(c,r)
+    local s={n=0,old=0,best=-1,part=-1,rows={},family={}}
+    if not gar_database.ready() then s.kind="unknown" return s end
+    local function external(copy)
+        if r.id~=copy.id or not r.checked then return false end
+        local box=gar_database.data().boxes[copy.loc]
+        local holder=box and box.id or (db and db.actor and db.actor:id())
+        return not holder or r.owner~=holder
+    end
+    for _,copy in ipairs(gar_database.copies(c.v)) do
+        if not external(copy) then
+        if copy.verified then
+            s.n=s.n+1
+            if copy.cond>s.best then s.best,s.top=copy.cond,copy end
+            s.part=math.max(s.part,copy.pmin or -1)
+        else s.old=s.old+1 end
+        s.rows[#s.rows+1]=copy
+        end
+    end
+    for _,rel in ipairs(gar_database.related(c.family)) do
+        if rel.v~=c.v and rel.verified then s.family[rel.v]=(s.family[rel.v] or 0)+1 end
+    end
+    if s.n>0 then
+        s.kind=(r.cond>s.best and (s.old==0)) and "better" or "owned"
+        s.partBetter=s.part>=0 and r.pmin and r.pmin>s.part and s.old==0
+    elseif s.old>0 then s.kind="old"
+    elseif next(s.family) and opt("families") then s.kind="variant"
+    else s.kind="new" end
+    return s
+end
+local function clipped(s) return #s>65 and s:sub(1,62).."..." or s end
+function describe(obj)
+    if not (obj and obj.section and obj.condition and obj.name and obj.id) then return end
+    local c=gar_catalogue.get(obj:section())
+    if not c then return end
+    local r=gar_tracker.inspect(obj,c)
+    if obj.parent then
+        local parent=obj:parent()
+        r.checked,r.owner=true,parent and parent:id()
+    end
+    local s=compare(c,r)
+    local lines={"%c[255,226,177,96]ARSENAL  /  "..game.translate_string("gar_"..s.kind).."%c[255,200,200,190]"}
+    if s.kind=="unknown" then return lines[1] end
+    if opt("quantity") then lines[#lines+1]="Verified "..s.n.."    Last known "..s.old end
+    if s.top and opt("best") then lines[#lines+1]="Best overall "..s.best.."%    Highest part minimum "..(s.part>=0 and s.part.."%" or "?") end
+    if opt("locations") then
+        table.sort(s.rows,function(a,b) if a.verified~=b.verified then return a.verified end return a.cond>b.cond end)
+        for i=1,math.min(#s.rows,opt("rows")) do
+            local x=s.rows[i]
+            lines[#lines+1]=x.cond.."%   "..clipped(gar_database.where(x))
+        end
+        if #s.rows>opt("rows") then lines[#lines+1]="+ "..(#s.rows-opt("rows")).." in Manager" end
+    end
+    if opt("families") and next(s.family) then
+        local t={}
+        for v,n in pairs(s.family) do t[#t+1]=gar_catalogue.get(v).name.." x"..n end
+        table.sort(t)
+        lines[#lines+1]="Related  "..clipped(table.concat(t,", "))
+    end
+    if opt("compare") then
+        local kit=gar_labels.kit(c)
+        if kit or r.pmin then
+            lines[#lines+1]=(kit and ("Repair kit  "..kit.."   ") or "").."Weakest part  "..(r.pmin and r.pmin.."%" or "Unknown")..(s.partBetter and "  [+]" or "")
+        end
+        if s.top then
+            local better,worse=0,0
+            for k,n in pairs(r.parts) do
+                local owned=s.top.parts[k]
+                if owned and n>owned then better=better+1 elseif owned and n<owned then worse=worse+1 end
+            end
+            if better+worse>0 then lines[#lines+1]="Parts vs best overall   +"..better.." / -"..worse end
+            if r.att~=s.top.att then lines[#lines+1]=clipped("Attachments  "..gar_labels.equipment_list(r.att).." vs "..gar_labels.equipment_list(s.top.att)) end
+            if r.up~=s.top.up then lines[#lines+1]=clipped("Upgrades  "..gar_labels.equipment_list(r.up).." vs "..gar_labels.equipment_list(s.top.up)) end
+        end
+    end
+    return table.concat(lines,"\\n")
+end
+local style={new={"N","newrgb"},variant={"V","familyrgb"},owned={"=","ownedrgb"},better={"+","betterrgb"},old={"?","uncertainrgb"},unknown={"?","uncertainrgb"}}
+local function color(kind)
+    if opt("palette")=="Monochrome" then return GetARGB(255,255,255,255) end
+    if opt("palette")=="High contrast" then
+        if kind=="new" then return GetARGB(255,100,255,255) end
+        if kind=="better" or kind=="variant" then return GetARGB(255,255,224,70) end
+        return GetARGB(255,255,255,255)
+    end
+    local a,b,c=opt(style[kind][2]):match("(%d+)%D+(%d+)%D+(%d+)")
+    if a then return GetARGB(255,math.min(255,tonumber(a)),math.min(255,tonumber(b)),math.min(255,tonumber(c))) end
+    return GetARGB(255,225,225,210)
+end
+-- The native inventory does not provide a text template on every cell.
+-- A missing XML path is fatal in X-Ray, even under Lua pcall.
+local badge_xml
+local function new_badge(parent)
+    if not badge_xml then
+        local xml=CScriptXmlInit()
+        xml:ParseFile("gar_manager.xml")
+        assert(xml.NodeExist and xml:NodeExist("ownership_badge",0),"Missing GAR ownership_badge template")
+        badge_xml=xml
+    end
+    return badge_xml:InitTextWnd("ownership_badge",parent)
+end
+local function flag(cell,obj)
+    if cell.gar_tag then cell.gar_tag:Show(false) end
+    if not (opt("enabled") and opt("tracking") and opt("badge") and cell.showcase==0 and type(cell.ID)=="number" and cell.ID>=0 and cell.ID<65535 and cell.section and cell.cell) then return end
+    local c=gar_catalogue.get(cell.section)
+    if not c then return end
+    obj=obj or level.object_by_id(cell.ID)
+    if not (obj and obj.id and obj.condition and obj:id()==cell.ID and obj:section()==cell.section) then return end
+    local parent=obj.parent and obj:parent()
+    local s=compare(c,{cond=math.floor(obj:condition()*100+.5),id=cell.ID,checked=obj.parent~=nil,owner=parent and parent:id()})
+    if not cell.gar_tag then cell.gar_tag=new_badge(cell.cell) end
+    if not cell.gar_tag then return end
+    cell.gar_tag:SetText(style[s.kind][1])
+    cell.gar_tag:SetTextColor(color(s.kind))
+    cell.gar_tag:Show(true)
+end
+local installed=false
+function install()
+    if installed then return end
+    local cell=utils_ui and utils_ui.UICellItem
+    local getdesc=ui_item and ui_item.get_obj_desc
+    assert(cell and cell.Reset and cell.Update and getdesc,"Inventory hooks unavailable")
+    installed=true
+    ui_item.get_obj_desc=function(obj,...)
+        local text=getdesc(obj,...)
+        if obj and opt("enabled") and opt("tracking") and opt("tips") then
+            local extra=gar_debug.guard("tooltip",describe,obj)
+            if extra then return (text or "").."\\n\\n"..extra end
+        end
+        return text
+    end
+    local update,reset=cell.Update,cell.Reset
+    local function hide(self)
+        if self and self.gar_tag then self.gar_tag:Show(false) end
+    end
+    cell.Update=function(self,obj,...)
+        local result=update(self,obj,...)
+        if result~=false then gar_debug.guard("badge",flag,self,obj)
+        else gar_debug.guard("hide badge",hide,self) end
+        return result
+    end
+    cell.Reset=function(self,...)
+        gar_debug.guard("reset badge",hide,self)
+        return reset(self,...)
+    end
+end

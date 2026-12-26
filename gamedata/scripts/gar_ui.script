@@ -1,0 +1,790 @@
+-- One pooled control set for both the menu and game. Canvas units are 1024 x 768.
+local S=gar_session
+local phase=gar_debug.spin_phase
+local function rgb(r,g,b) return GetARGB(255,r,g,b) end
+local badge_colors={A={119,205,253},B={127,220,128},C={250,130,110},D={253,221,103}}
+local function badge_color(k,alpha)
+    local c=badge_colors[k]
+    if c then return GetARGB(alpha or 255,c[1],c[2],c[3]) end
+    return GetARGB(alpha or 255,173,184,158)
+end
+local function tr(k) return game.translate_string("gar_"..k) end
+local function clean(t)
+    return tostring(t or ""):gsub("%%c%[[^%]]+%]",""):gsub("\\n"," "):gsub("[%c]"," ")
+end
+local function clip(t,n)
+    local s=clean(t)
+    if #s>n then return s:sub(1,n-2)..".." end
+    return s
+end
+local function pos(w,x,y) w:SetWndPos(vector2():set(x,y)) end
+local function size(w,x,y) w:SetWndSize(vector2():set(x,y)) end
+local function place(w,x,y,a,b) pos(w,x,y) size(w,a,b) return w end
+local function draw(w,text,color)
+    w:Show(text~=nil)
+    if text then w:SetText(tostring(text)) if color then w:SetTextColor(color) end end
+end
+local function button(w,text,enable)
+    w:Show(text~=nil)
+    w:Enable(text~=nil and enable~=false)
+    if text then w:TextControl():SetText(text) end
+end
+local function lines(text,width)
+    local out={}
+    for _,v in ipairs(text) do
+        local str=clean(v)
+        while #str>width do
+            local j=str:sub(1,width):match(".*()%s") or width
+            out[#out+1]=str:sub(1,j)
+            str=str:sub(j+1)
+        end
+        out[#out+1]=str
+    end
+    return out
+end
+local function tint(e,i,alpha)
+    local function color(r,g,b) return GetARGB(alpha or 255,r,g,b) end
+    if e.faction then
+        local r,g,b=(gar_catalogue.rule("factions",e.faction) or ""):match("(%d+)%D+(%d+)%D+(%d+)")
+        if r then return color(tonumber(r),tonumber(g),tonumber(b)) end
+        local x=0
+        for j=1,#e.faction do x=(x*31+e.faction:byte(j))%1009 end
+        return color(105+x%95,118+math.floor(x/7)%69,92+math.floor(x/17)%82)
+    end
+    local colors={Weapons={167,155,108},Armor={122,151,121},Helmets={120,153,161},Backpacks={169,125,94},Melee={177,174,151},Supplies={126,152,138}}
+    local c=colors[e.c and e.c.group] or colors.Supplies
+    local d=(i%2)*18
+    return color(c[1]+d,c[2]+d,c[3]+d)
+end
+local function icon(w,e,x,y,mw,mh,ratio,axis)
+    if not e or not (e.sec or e.faction) then w:Show(false) return end
+    local a,b=mw,mh
+    if e.faction then
+        w:InitTexture("ui_new_game_flair_"..e.faction)
+        a=math.min(mw,mh*ratio) b=a/ratio
+    else
+        axis=axis or utils_xml.get_item_axis(e.sec)
+        if not axis or axis.w<=0 or axis.h<=0 then w:Show(false) return end
+        w:InitTexture(utils_xml.get_icons_texture(e.sec))
+        w:SetTextureRect(Frect():set(axis.x1,axis.y1,axis.x2,axis.y2))
+        local k=math.min(mw/(axis.w*ratio),mh/axis.h)
+        a,b=k*axis.w*ratio,k*axis.h
+    end
+    w:SetStretchTexture(true)
+    place(w,x-a/2,y-b/2,a,b)
+    w:Show(true)
+end
+local function interact(self,id,value)
+    gar_debug.guard("control "..id,self.Act,self,id,value)
+end
+
+class "GARWindow" (CUIScriptWnd)
+function GARWindow:__init() super()
+    self:SetWndRect(Frect():set(0,0,1024,768))
+    self:Enable(true)
+    self.ratio=utils_xml.screen_ratio()
+    local xml=CScriptXmlInit()
+    xml:ParseFile("gar_manager.xml")
+    self.xml=xml
+    self.shell=xml:InitStatic("shell",self)
+    self.tab,self.row,self.action,self.detail={},{},{},{}
+    local function label(x,y,w,h,kind) return place(xml:InitTextWnd(kind or "label",self),x,y,w,h) end
+    local function image(name) return xml:InitStatic(name or "image",self) end
+    local function control(id,x,y,kind)
+        local b=xml:Init3tButton(kind,self)
+        pos(b,x,y)
+        self:Register(b,"gar_"..id)
+        self:AddCallback("gar_"..id,ui_events.BUTTON_CLICKED,function() interact(self,id) end,self)
+        return b
+    end
+    self.title=label(57,27,255,35,"title")
+    self.sub=label(470,32,390,27)
+    self.exit=control("Close",867,29,"close_button")
+    for i=1,S.tab_count do self.tab[i]=control("tab"..i,40+(i-1)*105,79,"tab_button") end
+    self.input=xml:InitEditBox("input",self)
+    self:Register(self.input,"gar_query")
+    self:AddCallback("gar_query",ui_events.EDIT_TEXT_COMMIT,function() interact(self,"Apply") end,self)
+    self.apply=control("Apply",588,122,"apply_button")
+    button(self.apply,"Apply")
+    button(control("Clear",682,122,"clear_button"),"Clear")
+    button(control("Help",770,122,"help_button"),"Guide")
+    self.pick=control("Picker",858,122,"filter_button")
+    button(self.pick,"Pick filters")
+    self.head=label(45,169,481,26)
+    for i=1,9 do
+        local y=201+(i-1)*44
+        local l={icon=image(),name=label(111,y,402,22),info=label(111,y+20,402,20)}
+        l.badge=label(54,y+2,42,38,"winner")
+        l.hit=control("r"..i,42,y,"target")
+        self.row[i]=l
+    end
+    self.prev=control("Prev",43,604,"page_button")
+    self.page=label(144,607,282,25,"center")
+    self.more=control("More",431,604,"page_button")
+    self.preview=image()
+    for i=1,17 do self.detail[i]=label(560,178+(i-1)*25,400,24) end
+    self.detailPrev=control("DetailPrev",550,604,"detail_button")
+    self.counter=label(664,607,191,25,"center")
+    self.detailNext=control("Detail",863,604,"detail_button")
+    self.reel=image("reel")
+    self.cards={}
+    for i=1,5 do
+        self.cards[i]={face=place(image("tick"),0,270,164,159),bar=place(image("tick"),0,429,164,4),
+            image=image(),name=label(0,0,158,24,"center"),kind=label(0,0,158,22,"center")}
+    end
+    self.pointer=image("pointer")
+    self.central=label(162,185,700,34,"center")
+    self.caption=label(72,463,880,44,"winner")
+    self.caption2=label(110,519,804,30,"center")
+    self.caption3=label(110,563,804,30,"center")
+    for i=1,7 do self.action[i]=control("a"..i,43+(i-1)*134,658,"button") end
+    self.note=label(46,702,928,27)
+    self.selectors={}
+    local function combo(id,field,kind,title,x,w)
+        local cap=label(x+4,20,w-4,20)
+        draw(cap,title,rgb(185,191,168))
+        local box=xml:InitComboBox(kind,self)
+        self.selectors[id]={box=box,cap=cap,field=field}
+        self:Register(box,"gar_"..id)
+        self:AddCallback("gar_"..id,ui_events.LIST_ITEM_SELECT,function()
+            if box:IsShown() then interact(self,id,box:CurrentID()) end
+        end,self)
+    end
+    combo("Slot","slot","slot_list","SLOT",316,142)
+    combo("Mode","mode","mode_list","MODE",471,202)
+    combo("CopyMode","copyMode","copy_list","COPY POLICY",686,165)
+end
+function GARWindow:__finalize() end
+function GARWindow:HideWheel()
+    if self.dial and self.dial.base:IsShown() then
+        for _,w in ipairs(self.dial.all) do w:Show(false) end
+    end
+    self.reel:Show(false) self.pointer:Show(false)
+    for _,v in ipairs(self.cards) do
+        v.face:Show(false) v.bar:Show(false) v.image:Show(false)
+        v.kind:Show(false) v.name:Show(false)
+    end
+    self.central:Show(false) self.caption:Show(false) self.caption2:Show(false) self.caption3:Show(false)
+end
+local function sound(win,done)
+    if win.s.u or not gar_mcm.get("sounds") or not db.actor then return "off" end
+    phase(done and "result-sound" or "tick-sound")
+    if done then utils_obj.play_sound("interface\\inv_move_all_1")
+    else
+        win.clickSound=win.clickSound or sound_object("interface\\inv_hover")
+        win.clickSound:play(db.actor,0,sound_object.s2d)
+    end
+    return "played"
+end
+local function card_text(e)
+    if e.faction then return "FACTION" end
+    local detail=e.cost and (e.cost.." PTS") or (e.c.caliber~="-" and e.c.caliber or e.c.group)
+    local k=e.c.gun_class
+    if not k then return detail end
+    return gar_labels.badge_name(k).." / "..detail
+end
+local function paint_card(win,p,k,dx,settle)
+    local v=win.cards[k%5+1]
+    local winner=k==p.travel+2
+    local fade=gar_wheel.opacity(dx,settle)
+    local alpha=math.floor(255*fade)
+    local visible=alpha>0 and (p.n>1 or winner)
+    v.face:Show(visible)
+    if not visible then
+        v.image:Show(false) v.bar:Show(false) v.kind:Show(false) v.name:Show(false)
+        return
+    end
+    local index=k%p.n+1
+    local e=p.entries[index]
+    local x=512+dx
+    if v.entry~=e then
+        v.entry=e
+        icon(v.image,e,x,343,148,72,win.ratio)
+        v.icon=v.image:IsShown()
+        if v.icon then v.ox=v.image:GetWidth()/2 v.oy=343-v.image:GetHeight()/2 end
+        v.name:SetText(clip(e.name,19))
+        v.kind:SetText(clip(card_text(e),20))
+    end
+
+    -- The pointer stays fixed. Only the final card warms to gold as it stops.
+    local warmth=winner and settle or 0
+    pos(v.face,x-82,270)
+    v.face:SetTextureColor(GetARGB(alpha,39+math.floor(26*warmth),45+math.floor(12*warmth),39-math.floor(warmth)))
+    if v.icon then
+        pos(v.image,x-v.ox,v.oy)
+        v.image:SetTextureColor(GetARGB(alpha,255,255,255))
+        v.image:Show(true)
+    end
+    local ink=math.floor(alpha*settle)
+    v.name:Show(ink>0 or not v.icon)
+    v.kind:Show(ink>0) v.bar:Show(ink>0)
+    if ink>0 or not v.icon then
+        -- Keep a name as a fallback for entries without an inventory icon.
+        pos(v.name,x-79,389)
+        local textAlpha=v.icon and ink or alpha
+        v.name:SetTextColor(winner and ink>0 and GetARGB(textAlpha,255,201,101) or GetARGB(textAlpha,219,222,204))
+    end
+    if ink>0 then
+        pos(v.kind,x-79,275) pos(v.bar,x-82,429)
+        v.kind:SetTextColor(badge_color(e.c and e.c.gun_class,ink))
+        v.bar:SetTextureColor(winner and GetARGB(ink,255,201,101) or tint(e,index,ink))
+    end
+end
+-- The ring stays fixed. Only the gold pointer and the current entry change
+-- during a spin. The side panel can list two columns of twenty names.
+local cx,cy=280,404
+local pageSize,numberLimit,dividerLimit=40,48,180
+local function add(d,w)
+    d.all[#d.all+1]=w
+    w:Show(false)
+    return w
+end
+local function image(d,kind)
+    return add(d,d.win.xml:InitStatic(kind or "image",d.win))
+end
+local function label(d,kind,x,y,w,h)
+    return place(add(d,d.win.xml:InitTextWnd(kind,d.win)),x,y,w,h)
+end
+-- Use the column's character budget, including the copy serial. Do not query
+-- native font metrics on newly attached windows during the first frame.
+local function fitted(w,text,limit,color,suffix)
+    suffix=suffix or ""
+    draw(w,clip(text,math.max(3,limit-#suffix))..suffix,color)
+end
+local function panel(d,x,y,w,h,r,g,b)
+    local bg=place(image(d,"tick"),x,y,w,h)
+    bg:SetTextureColor(rgb(r,g,b))
+    return bg
+end
+local function make_dial(win)
+    local d={win=win,all={},slots={},rows={},title={}}
+    local ratio=win.ratio
+    d.base=panel(d,36,165,952,478,24,30,26)
+    d.face=place(image(d,"dial"),cx-230*ratio,cy-230,460*ratio,460)
+    d.board=panel(d,524,175,452,458,16,22,19)
+    d.line=panel(d,536,239,428,1,104,101,74)
+    d.heading=label(d,"winner",535,178,430,36)
+    d.count=label(d,"center",535,210,430,26)
+    -- Heading-enabled statics receive X-Ray's own horizontal aspect
+    -- correction. Scale only the centre coordinates of the rotated quads.
+    d.pointer=place(image(d,"pointer"),0,0,20,19)
+    d.pointer:EnableHeading(true)
+    d.hub=place(image(d,"socket"),cx-103*ratio,cy-103,206*ratio,206)
+    d.live=label(d,"center",cx-67*ratio,cy-79,134*ratio,22)
+    d.preview=image(d)
+    d.name=label(d,"center",cx-88*ratio,cy+21,176*ratio,24)
+    d.class=label(d,"center",cx-69*ratio,cy+47,138*ratio,22)
+    d.mat=place(image(d,"mount"),542,257,416,162)
+    d.hero=image(d)
+    for i=1,4 do d.title[i]=label(d,"winner",538,0,424,32) end
+    d.kind=label(d,"center",538,539,424,30)
+    d.where=label(d,"center",538,577,424,30)
+    return d
+end
+
+local function result_text(s,e)
+    local location=e.r and (e.r.cond.."%   /   "..gar_database.where(e.r)) or
+        (e.cost and e.cost.." points" or "Faction")
+    if s.mode=="Equal item" and e.r then location="Copy #"..e.key.."   /   "..location end
+    local detail=""
+    if #s.result>1 then detail=#s.result.." picks. See Details or Next pick."
+    elseif e.c then
+        local kit=gar_labels.kit(e.c)
+        detail=gar_labels.description(e.c)..(kit and ("   /   "..kit) or "")
+    end
+    return location,detail
+end
+local function direction(position,n)
+    local angle=position*2*math.pi/n
+    return math.sin(angle),-math.cos(angle),angle
+end
+local function radial(d,position,n,r)
+    local dx,dy,a=direction(position,n)
+    return cx+r*d.win.ratio*dx,cy+r*dy,a
+end
+local function place_slot(d,p,i,e)
+    local v=d.slots[i]
+    if not v then
+        v={image=image(d)}
+        d.slots[i]=v
+    end
+    local n,ratio=p.n,d.win.ratio
+    local k=e.c and e.c.gun_class
+    local numbered=n<=numberLimit
+    -- Beyond this density the boundary lines would cover the icons.
+    if n>1 and n<=dividerLimit then
+        v.edge=v.edge or image(d,"tick")
+        local x,y,a=radial(d,i-1.5,n,163)
+        local width=math.min(1.4,110/n)
+        place(v.edge,x-width/2,y-55,width,110)
+        v.edge:EnableHeading(true)
+        v.edge:SetHeading(-a)
+        v.edge:SetTextureColor(rgb(29,35,29))
+        v.edge:Show(true)
+    end
+    if numbered then
+        v.dot=v.dot or image(d,"disc")
+        v.number=v.number or label(d,"center",0,0,30,20)
+        local x,y=radial(d,i-1,n,204)
+        place(v.dot,x-11*ratio,y-11,22*ratio,22)
+        v.dot:SetTextureColor(rgb(23,29,25))
+        v.dot:Show(true)
+        place(v.number,x-15*ratio,y-10,30*ratio,20)
+        draw(v.number,i,badge_color(k))
+    end
+    if n<=11 then
+        -- A horizontal icon fits entirely inside this sector's inscribed circle.
+        local x,y=radial(d,i-1,n,149)
+        local scale=math.min(1,149*math.sin(math.pi/math.max(2,n))/49)
+        v.image:EnableHeading(false)
+        icon(v.image,e,x,y,74*ratio*scale,44*scale,ratio)
+    else
+        -- Fit the inventory rectangle along the radius. The inside corners
+        -- are closest to the sector edges, so solve for their clearance.
+        local axis=e.sec and utils_xml.get_item_axis(e.sec)
+        local aspect=axis and axis.h>0 and axis.w/axis.h or 1
+        local slope=2*math.tan(math.pi/n)
+        local outer=numbered and 189 or 213
+        local gap=math.min(3,110/n)
+        local length=math.min(outer-111,(outer*slope-gap)/(slope+1/math.max(aspect,0.01)))
+        local x,y,a=radial(d,i-1,n,outer-length/2)
+        icon(v.image,e,x,y,length,(outer-length)*slope-gap,1,axis)
+        v.image:EnableHeading(true)
+        v.image:SetHeading(math.pi/2-a+(a>math.pi and math.pi or 0))
+    end
+    if not numbered and not v.image:IsShown() then
+        -- Retain a visible sector for an item with no inventory artwork.
+        v.mark=v.mark or image(d,"tick")
+        local x,y,a=radial(d,i-1,n,175)
+        local width=math.min(4,500/n)
+        place(v.mark,x-width/2,y-16,width,32)
+        v.mark:EnableHeading(true)
+        v.mark:SetHeading(-a)
+        v.mark:SetTextureColor(badge_color(k))
+        v.mark:Show(true)
+    end
+end
+local function roster(d,p,first)
+    local s=d.win.s
+    local columns=p.n>20 and 2 or 1
+    local last=math.min(p.n,first+pageSize-1)
+    local rows=math.ceil((last-first+1)/columns)
+    local height=math.min(44,380/rows)
+    local width=436/columns
+    local top=435-rows*height/2
+    local range=p.n>pageSize and ("     /     "..first.." - "..last) or ""
+    draw(d.count,p.total.." eligible"..range)
+    d.first=first
+    for j=1,math.min(pageSize,p.n) do
+        if gar_debug.spin_failed() then return end
+        phase("roster",first+j-1,p.entries[first+j-1])
+        local v=d.rows[j]
+        if not v then
+            v={row=panel(d,0,0,1,1,30,37,32),index=label(d,"center",0,0,1,1),
+                name=label(d,"label",0,0,1,1),badge=label(d,"center",0,0,1,1)}
+            d.rows[j]=v
+        end
+        local i=first+j-1
+        if i<=last then
+            local e=p.entries[i]
+            local k=e.c and e.c.gun_class
+            local x=532+math.floor((j-1)/rows)*width
+            local y=top+(j-1)%rows*height
+            local number=p.n>999 and 42 or 32
+            place(v.row,x+2,y,width-4,height-1)
+            place(v.index,x+2,y,number,height)
+            place(v.name,x+number+4,y,width-number-30,height)
+            place(v.badge,x+width-26,y,23,height)
+            v.normal=(j-1)%rows%2==0 and rgb(32,40,34) or rgb(25,32,28)
+            v.row:SetTextureColor(v.normal)
+            v.row:Show(true)
+            draw(v.index,i,rgb(218,190,126))
+            local suffix=s.mode=="Equal item" and e.r and ("  #"..e.key) or ""
+            fitted(v.name,e.name,columns==1 and 42 or 20,nil,suffix)
+            draw(v.badge,k,k and badge_color(k))
+        else
+            v.row:Show(false) v.index:Show(false) v.name:Show(false) v.badge:Show(false)
+        end
+    end
+end
+local function show_dial(win,p,text)
+    local s,ratio=win.s,win.ratio
+    phase("dial")
+    win.dial=win.dial or make_dial(win)
+    local d=win.dial
+    local gold=rgb(255,207,115)
+    d.current,d.first=nil,nil
+    d.base:Show(true) d.board:Show(true) d.line:Show(true) d.face:Show(true)
+    d.hub:Show(true) d.pointer:Show(true)
+    draw(d.heading,string.upper(text)..(s.reveal and ("    /    PICK "..p.target) or ""),gold)
+    for i,e in ipairs(p.entries) do
+        phase("sector",i,e)
+        place_slot(d,p,i,e)
+        if gar_debug.spin_failed() then return end
+    end
+    if not s.reveal then return end
+    local e=s.result[1]
+    phase("winner",p.target,e)
+    draw(d.count,p.total.." eligible")
+    icon(d.hero,e,750,338,368,138,ratio)
+    d.mat:Show(d.hero:IsShown())
+    local name=lines({e.name},29)
+    local count=math.min(#name,#d.title)
+    local mid=d.hero:IsShown() and 477 or 406
+    local spacing=count==4 and 27 or 32
+    if #name>count then name[count]=clip(table.concat(name,"",count),29) end
+    for i=1,count do
+        pos(d.title[i],538,mid-16+spacing*(i-(count+1)/2))
+        fitted(d.title[i],name[i],29,gold)
+    end
+    local location,detail=result_text(s,e)
+    fitted(d.kind,detail,47)
+    fitted(d.where,location,47,rgb(185,198,174))
+end
+local function highlight(d,p,i,on)
+    local v=d.slots[i]
+    if p.n<=numberLimit then
+        local c=p.entries[i].c
+        v.dot:SetTextureColor(on and rgb(255,201,92) or rgb(23,29,25))
+        v.number:SetTextColor(on and rgb(24,27,19) or badge_color(c and c.gun_class))
+    end
+    if p.n>1 and p.n<=dividerLimit then
+        local color=on and rgb(251,194,88) or rgb(29,35,29)
+        v.edge:SetTextureColor(color)
+        d.slots[i%p.n+1].edge:SetTextureColor(color)
+    end
+    if d.first then
+        local row=d.rows[i-d.first+1]
+        row.row:SetTextureColor(on and rgb(93,73,36) or row.normal)
+    end
+end
+local function move_needle(win,p,position,i)
+    local d,ratio=win.dial,win.ratio
+    phase("pointer",i,p.entries[i])
+    local x,y,a=radial(d,position,p.n,226)
+    pos(d.pointer,x-10,y-9.5)
+    d.pointer:SetHeading(-a)
+    if d.current==i then return end
+    if d.current then highlight(d,p,d.current,false) end
+    local first=1+math.floor((i-1)/pageSize)*pageSize
+    if not win.s.reveal and d.first~=first then roster(d,p,first) end
+    if gar_debug.spin_failed() then return end
+    phase("highlight",i,p.entries[i])
+    d.current=i
+    highlight(d,p,i,true)
+    local e=p.entries[i]
+    local k=e.c and e.c.gun_class
+    local kind=k and gar_labels.badge_name(k) or (e.faction and "Faction" or gar_labels.category(e.c.cat))
+    local gold=rgb(255,207,115)
+    draw(d.live,(win.s.reveal and "WINNER  " or "PICK  ")..i,gold)
+    phase("preview",i,e)
+    icon(d.preview,e,cx,cy-17,164*ratio,70,ratio)
+    fitted(d.name,e.name,19,win.s.reveal and gold or rgb(237,239,222))
+    fitted(d.class,kind,15,k and badge_color(k) or rgb(189,202,176))
+end
+local function reveal(win)
+    local s=win.s
+    s.reveal=true
+    gar_debug.guard("wheel audio",sound,win,true)
+    s.info="Selected   /   "..s.result[1].name.."     Choose Details for the full result."
+end
+function GARWindow:Animate(now)
+    local s=self.s
+    local p=s.plan
+    local time=s.reveal and p.duration or (now-self.began)/1000
+    local position,index,done,settle=gar_wheel.frame(p,time)
+    local centre=math.floor(position+0.5)
+    if done and not s.reveal then
+        reveal(self)
+        if gar_debug.spin_failed() then return end
+        self:Render()
+        if gar_debug.spin_failed() then return end
+        gar_debug.finish_spin("revealed")
+        return
+    end
+    if not s.reveal and centre~=self.lastCentre then
+        self.lastCentre=centre
+        -- Fast, densely packed sectors should never queue a burst of sounds.
+        if not p.wheel or not self.lastTick or now-self.lastTick>=80 then
+            self.lastTick=now
+            local audio=gar_debug.guard("wheel audio",sound,self,false)
+            if gar_debug.spin_failed() then return end
+            if not self.tickLogged then
+                self.tickLogged=true
+                gar_debug.milestone("first-step","sector="..index.." audio="..(audio or "error"))
+            end
+        end
+    end
+    if p.wheel then
+        move_needle(self,p,position,index)
+        return
+    end
+    phase("reel",index,p.entries[index])
+    for k=centre-2,centre+2 do
+        paint_card(self,p,k,(k-position)*172,settle)
+        if gar_debug.spin_failed() then return end
+    end
+end
+local function show_reel(self,p,label)
+    local s=self.s
+    self.reel:Show(true) self.pointer:Show(true)
+    local e=s.result[1]
+    local heading=s.reveal and (string.upper(label).."     /     RESULT") or "DRAWING"
+    draw(self.central,heading.."     /     "..p.total.." ELIGIBLE",rgb(223,192,132))
+    draw(self.caption,s.reveal and clip(e.name,65) or label,rgb(253,204,112))
+    if s.reveal then
+        local location,detail=result_text(s,e)
+        draw(self.caption2,clip(location,84))
+        draw(self.caption3,clip(detail,84))
+    else
+        draw(self.caption2,p.n<p.total and ("Showing a sample of "..p.n.." entries") or "All eligible entries on the reel")
+        draw(self.caption3,"The centre arrow marks the selection.")
+    end
+end
+function GARWindow:Wheel()
+    local s=self.s
+    local p=s.plan
+    local now=time_global()
+    if self.lastPlan~=p then
+        self.lastPlan,self.began,self.lastCentre,self.frameTime=p,now,p.start,nil
+        self.lastTick,self.tickLogged=nil,nil
+    end
+    local label=s.u and s.tab or (s.result[1].slot or s.slot)
+    if p.wheel then show_dial(self,p,label) else show_reel(self,p,label) end
+    if gar_debug.spin_failed() then return end
+    self.frameTime=now
+    self:Animate(now)
+end
+function GARWindow:Selectors(show)
+    local s=self.s
+    for id,v in pairs(self.selectors) do
+        local box=v.box
+        if show then
+            local value=s[v.field]
+            if v.value~=value then
+                -- SetText alone leaves the previous token active, swallowing a
+                -- later selection of that same token after a programmatic change.
+                if v.value==nil or S.options(id)[box:CurrentID()]~=value then
+                    box:ClearList()
+                    for i,k in ipairs(S.options(id)) do
+                        box:AddItem(k,i)
+                        if k==value and box.SetCurrentIdx then box:SetCurrentIdx(i-1) end
+                    end
+                end
+                box:SetText(value)
+                v.value=value
+            end
+        end
+        box:Show(show)
+        box:Enable(show and (id~="Slot" or not S.full_only(s)))
+        v.cap:Show(show)
+    end
+end
+function GARWindow:Render()
+    local s=self.s
+    -- Show the final state on the first paint for reduced motion and a
+    -- single candidate. No transient pointer or lineup before the result.
+    if s.plan and s.plan.travel==0 and not s.reveal then reveal(self) end
+    if gar_debug.spin_failed() then return end
+    phase("controls")
+    local active=s.plan and not s.reveal
+    local canFilter=not s.result and not s.editSlots and not s.picker and
+        (s.u and s.tab~="Summary" and s.tab~="Faction" or not s.u and (s.tab=="Randomizer" or s.tab=="Collection" or s.tab=="Weapons" or s.tab=="Armor" or s.tab=="Helmets" or s.tab=="Backpacks"))
+    self.pick:Enable(canFilter and true or false)
+    button(self.apply,s.tab=="Stashes" and "Save" or "Apply",s.tab~="Stashes" or #s.rows>0)
+    local gold,plain,muted=rgb(230,185,101),rgb(216,218,202),rgb(159,175,149)
+    draw(self.title,s.u and tr("journey") or tr("title"))
+    local showLists=s.tab=="Randomizer" and not s.result and not s.editSlots and not s.picker
+    self:Selectors(showLists)
+    draw(self.sub,not showLists and clip(s.sub,48) or nil,muted)
+    button(self.exit,s.u and "To creator" or tr("close"))
+    for i,w in ipairs(self.tab) do button(w,s.tabs[i],not active and s.tab~=s.tabs[i]) end
+    local spinning=s.plan and not s.help and not s.resultInfo and not s.accepted
+    button(self.prev,not spinning and "< Previous" or nil,not s.result)
+    button(self.more,not spinning and "Next >" or nil,not s.result)
+    draw(self.head,not spinning and clip(s.head,59) or nil,gold)
+    local page=math.floor((s.index-1)/9)
+    for i,l in ipairs(self.row) do
+        local idx=page*9+i
+        local e=not spinning and s.rows[idx] or nil
+        local current=idx==s.index and not active
+        icon(l.icon,e,75,222+(i-1)*44,59,35,self.ratio)
+        draw(l.name,e and ((current and "> " or "")..clip(e.name,45)),current and gold or (e and e.faction and tint(e,i) or plain))
+        local badge=e and e.badge
+        draw(l.badge,badge,badge and badge_color(badge))
+        local k=e and e.c and e.c.gun_class
+        draw(l.info,e and clip(e.info or "",50),k and s.tab=="Randomizer" and badge_color(k) or muted)
+        button(l.hit,e and "",not s.result)
+    end
+    draw(self.page,not spinning and string.format("%d / %d     %d entries",page+1,math.max(1,math.ceil(#s.rows/9)),#s.rows) or nil,muted)
+    self:HideWheel()
+    self.preview:Show(false)
+    for _,w in ipairs(self.detail) do w:Show(false) end
+    local pages=1
+    if spinning then
+        self:Wheel()
+        if gar_debug.spin_failed() then return end
+    else
+        local body,e=S.details(s)
+        local txt=lines(body,45)
+        local offset=e and (e.sec or e.faction) and 4 or 0
+        if offset>0 then icon(self.preview,e,760,229,195,86,self.ratio) end
+        local limit=17-offset
+        pages=math.max(1,math.ceil(#txt/limit))
+        s.detailPage=(s.detailPage-1)%pages+1
+        for i=1,limit do
+            draw(self.detail[i+offset],txt[(s.detailPage-1)*limit+i],i==1 and gold or plain)
+        end
+    end
+    button(self.detailPrev,pages>1 and "< Prev detail" or nil)
+    draw(self.counter,pages>1 and ("Detail "..s.detailPage.." / "..pages) or nil,muted)
+    button(self.detailNext,pages>1 and "Next detail >" or nil)
+    phase("actions")
+    self.commands=S.actions(s)
+    for i,w in ipairs(self.action) do
+        local a=self.commands[i]
+        button(w,a and a.label,a and a.enabled and not active)
+    end
+    local hint=s.u and "Click a row to toggle it. Continue skips this step. Changes stay in the creator." or "Search or enter filters above. Use Guide for examples. Arrow keys navigate."
+    if s.picker=="classes" then hint="Choose the A, B, C or D badges from inventory, then Show matches. Other gear is unaffected." end
+    if s.tab=="Summary" then hint="Return to the creator to review your equipment and start the game." end
+    if s.tab=="Stashes" then hint="Register at an open stash. Select a row and enter a new name above to rename it. See Guide for counts." end
+    if s.tab=="Statistics" then hint="Export to the X-Ray log here. To reset statistics, open MCM / Arsenal Roulette / Advanced." end
+    if s.tab=="Randomizer" and not active and not s.result and not s.editSlots and not s.picker and #s.rows==0 then hint=tr("empty") end
+    draw(self.note,clip(s.info~="" and s.info or hint,111),s.info~="" and gold or muted)
+end
+function GARWindow:Act(id,selected)
+    local s=self.s
+    if not s then return end
+    if id=="Close" then self:Close() return end
+    if self.pendingSpin or gar_debug.spin_failed() then return end
+    if S.options(id) and (not selected or s.tab~="Randomizer" or s.result) then return end
+    if s.plan and not s.reveal then return end
+    local value=selected or self.input:GetText()
+    local which=tonumber(id:match("^tab(%d+)$"))
+    local action=tonumber(id:match("^a(%d+)$"))
+    local row=tonumber(id:match("^r(%d+)$"))
+    if which then id,value="Tab",s.tabs[which]
+    elseif action then
+        local a=self.commands[action]
+        if not a or not a.enabled then return end
+        id=a.id
+    elseif row then
+        local index=math.floor((s.index-1)/9)*9+row
+        if not s.rows[index] then return end
+        id,value="Row",index
+    elseif id=="Prev" or id=="More" then
+        if s.result then return end
+        s.index=math.max(1,math.min(math.max(1,#s.rows),s.index+(id=="Prev" and -9 or 9)))
+        s.copy,s.confirm,s.detailPage=1,nil,1
+        if s.tab=="Stashes" then self.input:SetText(s.rows[s.index] and s.rows[s.index].name or "") end
+        self:Render() return
+    end
+    if id=="Spin" then
+        -- Leave the native button callback before scanning or rebuilding the UI.
+        self.pendingSpin=true
+        gar_debug.begin_spin(s)
+        return
+    end
+    if id=="Apply" and s.tab=="Stashes" then id="Rename" end
+    local old=s.tab
+    local outcome=S.perform(s,id,value)
+    if outcome=="close" then self:Close() return end
+    if outcome=="map" then
+        local key=s.rows[s.index].key
+        self:Close()
+        gar_map.focus(key)
+        return
+    end
+    if old~=s.tab or id=="Clear" or id=="Back" or s.picker then self.input:SetText(s.query) end
+    if s.tab=="Stashes" and (old~=s.tab or id=="Row" or id=="Rename" or id=="Remove") then
+        self.input:SetText(s.rows[s.index] and s.rows[s.index].name or "")
+    end
+    self:Render()
+end
+function GARWindow:OnKeyboard(dik,event)
+    local res=CUIScriptWnd.OnKeyboard(self,dik,event)
+    local s=self.s
+    if res==false and s and event==ui_events.WINDOW_KEY_PRESSED then
+        if dik==DIK_keys.DIK_ESCAPE then self:Close() return true end
+        if self.pendingSpin or gar_debug.spin_failed() or (s.plan and not s.reveal) then return res end
+        if dik==DIK_keys.DIK_UP or dik==DIK_keys.DIK_DOWN then
+            if s.result then return res end
+            s.index=math.max(1,math.min(math.max(1,#s.rows),s.index+(dik==DIK_keys.DIK_UP and -1 or 1)))
+            s.copy,s.confirm,s.detailPage=1,nil,1
+            if s.tab=="Stashes" then self.input:SetText(s.rows[s.index] and s.rows[s.index].name or "") end
+            self:Render()
+        elseif dik==DIK_keys.DIK_LEFT or dik==DIK_keys.DIK_RIGHT then
+            for i,k in ipairs(s.tabs) do
+                if k==s.tab then interact(self,"tab"..(((i-1+(dik==DIK_keys.DIK_LEFT and -1 or 1))%#s.tabs)+1)) break end
+            end
+        elseif dik==DIK_keys.DIK_RETURN then interact(self,"r"..((s.index-1)%9+1))
+        elseif dik==DIK_keys.DIK_SPACE then interact(self,"a1") end
+    end
+    return res
+end
+local function run_spin(win)
+    local s=win.s
+    local previous=s.plan
+    S.perform(s,"Spin")
+    if gar_debug.spin_failed() then return end
+    win:Render()
+    if gar_debug.spin_failed() then return end
+    if not s.plan or s.reveal or previous==s.plan then
+        gar_debug.finish_spin(s.result and "result shown" or "no draw")
+    else
+        gar_debug.milestone("first-frame","sector="..(s.plan.start+1))
+    end
+    return true
+end
+function GARWindow:Update()
+    phase("native-update")
+    CUIScriptWnd.Update(self)
+    if gar_debug.spin_failed() then return end
+    if self.s and self.pendingSpin then
+        self.pendingSpin=nil
+        if not gar_debug.guard("start spin",run_spin,self) and not gar_debug.spin_failed() then
+            gar_debug.finish_spin("start failed")
+        end
+        return
+    end
+    if self.s and self.s.plan and not self.s.reveal then
+        local t=time_global()
+        if t~=self.frameTime then
+            self.frameTime=t
+            gar_debug.guard("wheel frame",self.Animate,self,t)
+            local p=self.s and self.s.plan
+            local index=p and p.wheel and self.dial and self.dial.current
+            phase("between-frames",index,index and p.entries[index])
+        end
+    end
+end
+function GARWindow:Close()
+    local s=self.s
+    if not s then return end
+    self.pendingSpin=nil
+    gar_debug.finish_spin("closed")
+    self:Selectors(false)
+    S.close(s)
+    for _,v in ipairs(self.cards) do v.entry=nil end
+    self.s=nil self.lastPlan=nil
+    self:HideDialog()
+    self.commands=nil
+    if not s.u then Unregister_UI("GARWindow") end
+end
+function reset()
+    gar_debug.finish_spin("reset")
+    GUI=nil
+end
+function open(creator)
+    if GUI and GUI:IsShown() then return end
+    -- Main-menu MCM changes can precede the first world callback.
+    if creator then gar_mcm.invalidate() else gar_tracker.reconcile(true) end
+    gar_catalogue.build()
+    GUI=GUI or GARWindow()
+    GUI.s=S.new(creator)
+    GUI.input:SetText("")
+    GUI:Render()
+    GUI:ShowDialog(true)
+    if not creator then Register_UI("GARWindow","gar_ui") end
+end
